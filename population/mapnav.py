@@ -42,7 +42,7 @@ def pick_options(world, rules, nid, center, radius, limit=25):
         elif not v["visible"]:
             rank, text = 3, "unknown"
         elif v["owner"] is None:
-            rank, text = 2, "free land"
+            rank, text = 2, "public land" if world["tiles"][k].get("public") else "free land"
         else:
             rank, text = 2, "owned by " + world["nations"][v["owner"]]["name"]
         rows.append((rank, distance(center, k), k, "%s, %s" % (v["terrain"], text)))
@@ -98,7 +98,8 @@ def tile_card(world, rules, nid, k):
     if v["oil"]:
         lines[0] += ", oil deposit"
     if v["owner"] is None:
-        lines.append("Free land." if v["terrain"] != "water" else "Water - nobody can claim it.")
+        lines.append(("Public land - not for sale." if world["tiles"][k].get("public") else "Free land.")
+                     if v["terrain"] != "water" else "Water - nobody can claim it.")
     else:
         lines.append("Owned by %s%s." % (world["nations"][v["owner"]]["name"], " (you)" if v["owner"] == nid else ""))
     if v["building"]:

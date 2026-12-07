@@ -39,8 +39,8 @@ def basics(rules):
             "You start with a home tile, %d %ss and a few fields." % (s["workers"], worker),
             "",
             "**Your first night**",
-            "1. Open /zoom, pick a tile with an outline, press Claim.",
-            "2. Open /info, then the Economy tab, and choose what your %ss work on." % worker,
+            "1. Open /zoom, pick a tile with an outline, press Claim. Land is bought with coins; public land is not for sale.",
+            "2. Open /info, then the Economy tab, and put some %ss on coins (wages) so you can afford more land." % worker,
             "3. When your %ss near your housing limit, build a home." % worker,
             "4. Check /report in the morning, and /dms on to get it sent to you.",
             "",
@@ -103,8 +103,11 @@ def resources(rules):
     if rise:
         lines.append("Each building of a kind you already own makes the next one %d%% dearer. Upgrade with /upgrade or from the tile card." % rise)
     cap = rules["capital"]
-    lines.append("Your capital houses %d %ss and %d %ss and gets +%d%% defence." % (
-        cap["houses_workers"], worker, cap["houses_soldiers"], soldier, cap["defense_percent"]))
+    if rules.get("peace"):
+        lines.append("Your home tile houses %d %ss." % (cap["houses_workers"], worker))
+    else:
+        lines.append("Your capital houses %d %ss and %d %ss and gets +%d%% defence." % (
+            cap["houses_workers"], worker, cap["houses_soldiers"], soldier, cap["defense_percent"]))
     lines += ["", "**Priorities** (0 to 5) say how your %ss are shared between resources. Only the proportions matter." % worker]
     fuel = rules.get("fuel")
     if fuel:

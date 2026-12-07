@@ -63,7 +63,7 @@ def test_same_tile_claimed_twice_goes_to_one_citizen_without_a_duel(game):
     a, b = [m for m in neighbors(free) if W.is_free_land(w, m)][:2]
     w["tiles"][a]["owner"], w["tiles"][b]["owner"] = 0, 1          # one citizen on each side of the tile
     for n in (0, 1):
-        w["nations"][n]["resources"].update(wood=500, stone=500)
+        w["nations"][n]["resources"].update(wood=500, stone=500, coin=500)
     game.claim(100, free)
     game.claim(101, free)
     game.run_tick()
@@ -99,3 +99,35 @@ def test_other_modes_have_no_coins(rules):
     for m in ("population", "feudalism", "industrialism"):
         r = rs.load(os.path.join(base, m + ".json"))
         assert "coin" not in r["resources"] and "wages" not in r
+
+
+def test_land_is_bought_with_coins(game):
+    w, r = game.world, game.rules
+    cost = tick.claim_cost(w, r, 0)
+    assert set(cost) == {"coin"} and cost["coin"] > 0
+    n = w["nations"][0]
+    n["resources"]["coin"] = 0
+    free = sorted(game_frontier(game, 0))[0]
+    with pytest.raises(GameError):
+        game.claim(100, free)                                     # no coins, no land
+    n["resources"]["coin"] = cost["coin"]
+    game.claim(100, free)
+    game.run_tick()
+    assert w["tiles"][free]["owner"] == 0 and n["resources"]["coin"] < cost["coin"] + 1
+
+
+def game_frontier(game, nid):
+    from population import advice
+    return advice.free_frontier(game.world, nid)
+
+
+def test_public_land_is_not_for_sale(game):
+    w = game.world
+    public = [k for k, t in w["tiles"].items() if t.get("public")]
+    total = sum(1 for t in w["tiles"].values() if t["terrain"] != "water")
+    assert public and len(public) <= total // 5
+    assert all(t["owner"] is None for k, t in w["tiles"].items() if t.get("public"))
+    assert not set(public) & {k for n in (0, 1, 2) for k in game_frontier(game, n)}
+    from population import mapnav
+    w["settings"]["fog"] = False
+    assert "Public land" in mapnav.tile_card(w, game.rules, 0, public[0])["text"]

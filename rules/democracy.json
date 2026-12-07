@@ -264,20 +264,12 @@
   },
   "claim": {
     "base": {
-      "wood": 3
+      "coin": 8
     },
     "per_tile": {
-      "wood": 1,
-      "stone": 1
+      "coin": 2
     },
     "per_tick": 1,
-    "share_percent": 20,
-    "share_stone_percent": 10,
-    "share_per_tile": 1,
-    "share_min": {
-      "wood": 3,
-      "stone": 1
-    },
     "scarcity_percent": 200
   },
   "soldier": {
@@ -378,5 +370,6 @@
       "capital",
       "market"
     ]
-  }
+  },
+  "public_land_percent": 10
 }
