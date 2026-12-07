@@ -27,7 +27,7 @@ function setTheme(name) {
 }
 const theme = () => ["paper", "industrial"].find((x) => document.body.classList.contains(x)) || "normal";
 try { setTheme(localStorage.getItem("theme") || (localStorage.getItem("paper") === "1" ? "paper" : "normal")); } catch (e) {}
-const RES_COLOUR = {food: "#8fc46b", wood: "#c28a4a", stone: "#a9a7a1", ore: "#7fa3c7", oil: "#6b5a50", livestock: "#e0a1a1", tools: "#d9a441", steel: "#9aa5b1", provisions: "#e6c27a", bricks: "#c0614a", coal: "#3b3b3f", coke: "#6e6a66", planks: "#d2a66b", cement: "#b8b4aa", machine_parts: "#7d8a99", engines: "#5c6b7a"};
+const RES_COLOUR = {food: "#8fc46b", wood: "#c28a4a", stone: "#a9a7a1", ore: "#7fa3c7", oil: "#6b5a50", livestock: "#e0a1a1", tools: "#d9a441", steel: "#9aa5b1", provisions: "#e6c27a", bricks: "#c0614a", coin: "#e3b341", coal: "#3b3b3f", coke: "#6e6a66", planks: "#d2a66b", cement: "#b8b4aa", machine_parts: "#7d8a99", engines: "#5c6b7a"};
 const SQRT3 = Math.sqrt(3);
 // the same little line icons the Discord map uses (drawn about 14 units wide)
 const ICON = {
@@ -80,7 +80,7 @@ function showBars(data, name) {
   const mine = data.nations.find((n) => n.id === data.me);
   const badge = data.rank ? [el("span", {className: "rank", textContent: data.rank.title, style: "background:" + (data.rank.color || "#888")})] : [];   // each rank has its own colour
   $("who").replaceChildren(swatch(mine ? mine.color : "#888"), name, ...badge, el("span", {className: "night", textContent: "Night " + data.tick}));
-  const raw = ["food", "wood", "stone", "ore", "oil", "coal", "livestock"];        // refined goods only show up once you have some
+  const raw = ["food", "wood", "stone", "ore", "oil", "coal", "livestock", "coin"];        // refined goods only show up once you have some
   ui.contests = (data.contests || []).length;
   ui.pending = data.pending || 0;
   drawTabs();

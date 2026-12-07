@@ -75,3 +75,27 @@ def test_help_pages_say_there_is_no_war_or_winner(rules):
     assert "no armies" in guide.help_page(rules, "war").lower()
     assert all(len(guide.help_page(rules, t)) < 1800 for t in guide.HELP_TABS)
     assert "army" not in guide.help_page(rules, "commands").lower()
+
+
+def test_workers_earn_coins_as_wages_and_coins_trade(game):
+    w, r = game.world, game.rules
+    n = w["nations"][0]
+    assert n["resources"]["coin"] == r["start"]["resources"]["coin"] > 0
+    n["priorities"] = {k: 0 for k in n["priorities"]}
+    n["priorities"]["coin"] = 5                                       # everyone takes a wage job
+    before = n["resources"]["coin"]
+    game.run_tick()
+    assert n["resources"]["coin"] > before                             # earned at the capital, which employs workers
+    for nid in (0, 1):                                                 # trade coins for goods through a market
+        t = next(k for k, v in w["tiles"].items() if v["owner"] == nid and v["building"] is None)
+        w["tiles"][t]["building"] = "market"
+    tid, _ = game.make_offer(100, "Ben", "coin 5", "wood 3")
+    assert tid is not None
+
+
+def test_other_modes_have_no_coins(rules):
+    from population import ruleset as rs
+    base = os.path.dirname(PATH)
+    for m in ("population", "feudalism", "industrialism"):
+        r = rs.load(os.path.join(base, m + ".json"))
+        assert "coin" not in r["resources"] and "wages" not in r

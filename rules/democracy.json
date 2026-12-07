@@ -11,7 +11,8 @@
     "tools",
     "steel",
     "provisions",
-    "bricks"
+    "bricks",
+    "coin"
   ],
   "terrain": {
     "field": {
@@ -63,7 +64,8 @@
     "tools": 1,
     "steel": 1,
     "provisions": 1,
-    "bricks": 1
+    "bricks": 1,
+    "coin": 2
   },
   "coastal_food_bonus": 1,
   "workers_per_tile": 5,
@@ -77,7 +79,8 @@
     "tools": 0,
     "steel": 0,
     "provisions": 0,
-    "bricks": 0
+    "bricks": 0,
+    "coin": 2
   },
   "eat_per_person": 1,
   "food_value": {
@@ -248,7 +251,8 @@
       "tools": 0,
       "steel": 0,
       "provisions": 0,
-      "bricks": 0
+      "bricks": 0,
+      "coin": 20
     },
     "min_spacing": 4,
     "min_land_neighbors": 5,
@@ -368,5 +372,11 @@
   "peace": true,
   "country": {
     "name": "the Commonwealth"
+  },
+  "wages": {
+    "buildings": [
+      "capital",
+      "market"
+    ]
   }
 }

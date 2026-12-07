@@ -71,6 +71,9 @@ def resources(rules):
         if spec["produces"]:
             lines.append("%s: %s" % (terrain, ", ".join(spec["produces"])))
     lines.append("Oil comes only from oil deposits (1 in about %d land tiles)." % rules["oil_deposit_one_in"])
+    if rules.get("wages"):
+        lines.append("Coins are earned as wages: %ss on your %s earn %d coin each a night. Trade them for goods with /trade." % (
+            worker, " or ".join(rules["wages"]["buildings"]), rules["yield_per_worker"]["coin"]))
     lines += ["", "Up to %d %ss work one tile. Each makes: %s." % (
         rules["workers_per_tile"], worker, ", ".join("%d %s" % (v, k) for k, v in rules["yield_per_worker"].items()
                                                       if k not in rules.get("refine", {}))),

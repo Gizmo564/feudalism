@@ -710,6 +710,8 @@ def candidates(world, rules, k):
     res = list(rules["terrain"][t["terrain"]]["produces"])
     if t["oil"]:
         res.append("oil")
+    if t["building"] in rules.get("wages", {}).get("buildings", ()):
+        res.append("coin")                           # a job: wages earned in coins
     return res
 
 
@@ -724,7 +726,8 @@ def tile_plan(world, rules, n):
     resources with no count of their own (a resource set to 0 is off)."""
     nid = n["id"]
     room = {k: tile_cap(world, rules, k) for k in W.owned(world, nid)
-            if world["tiles"][k]["building"] is None or refined_good(rules, world["tiles"][k]["building"])}
+            if world["tiles"][k]["building"] is None or refined_good(rules, world["tiles"][k]["building"])
+            or world["tiles"][k]["building"] in rules.get("wages", {}).get("buildings", ())}      # wage jobs: capital, market
     plan = {}
 
     def put(k, r, cnt):
