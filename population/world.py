@@ -309,7 +309,8 @@ def found_nation(world, rules, name, k, resources, protected_until=0):
             fields.append(n)
     for n in ring_tiles:
         world["tiles"][n]["owner"] = nid
-    add_army(world, nid, k, rules["start"]["soldiers"])
+    if rules["start"]["soldiers"]:
+        add_army(world, nid, k, rules["start"]["soldiers"])
     return nid
 
 

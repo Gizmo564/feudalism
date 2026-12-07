@@ -363,7 +363,12 @@ class Game:
         self.queue(nid, {"type": "upgrade", "tile": tile})
         return "Upgrade of the %s on %s to level %d queued. Cost: %s." % (t["building"], tile, W.level_of(t) + 1, self.fmt(up["cost"]))
 
+    def no_war(self):
+        if self.rules.get("peace"):
+            raise GameError("There are no armies in this mode: everyone lives in one country at peace.")
+
     def train(self, uid, n, steel=False, unit=None):
+        self.no_war()
         nid = self.nid(uid)
         w, r = self.world, self.rules
         me = w["nations"][nid]
@@ -492,6 +497,7 @@ class Game:
         return "Set by hand: " + ", ".join("%s %d (working %d)" % (r, c, placed.get(r, (0, 0))[0]) for r, c in fixed.items()) + "."
 
     def move(self, uid, army, dest, count=None):
+        self.no_war()
         nid = self.nid(uid)
         w = self.world
         mine = [a for a in w["armies"] if a["owner"] == nid]

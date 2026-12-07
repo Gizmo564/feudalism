@@ -34,6 +34,8 @@ def queue(world, rules, nid, order):
         raise ValueError("your nation has been eliminated")
     if order.get("type") not in ORDER_TYPES:
         raise ValueError("unknown order type")
+    if rules.get("peace") and order["type"] in ("train", "move"):
+        raise ValueError("there are no armies here: everyone lives in one country at peace")
     if order["type"] == "build" and order.get("building") not in rules["buildings"]:
         raise ValueError("unknown building")
     if order["type"] == "upgrade" and not isinstance(order.get("tile"), str):
@@ -428,6 +430,8 @@ SOLDIER_RANGE = 3          # soldiers this close to a contested tile count in th
 def find_contests(world, rules):
     """Pull claim orders for the same free tile by two or more nations out of the night. The tile stays free and is
     'contested' until each of them chooses to give it up or fight (see resolve_contests)."""
+    if rules.get("peace"):
+        return                           # no duels at peace: the first claim in the night's order gets the tile
     claims = {}
     for o in world["orders"]:
         if o["type"] == "claim" and world["nations"][o["nation"]]["alive"]:

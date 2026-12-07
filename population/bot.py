@@ -67,6 +67,8 @@ def build_industry(world, rules, nid):
 
 
 def act(world, rules, nid, aggression, rng, industrial=False):
+    if rules.get("peace"):
+        aggression = 0                                  # no armies at peace: bots only build and claim
     me = world["nations"][nid]
     res = me["resources"]
     housing_w, housing_s = W.housing(world, rules, nid)
