@@ -92,6 +92,7 @@ def click(uid):
                         command=None, followup=MagicMock())
     i.response.defer, i.response.send_message, i.response.edit_message = AsyncMock(), AsyncMock(), AsyncMock()
     i.followup.send = AsyncMock()
+    i.response.is_done = lambda: False
     return i
 
 
@@ -555,6 +556,7 @@ def test_admin_open_makes_a_servers_first_game_and_respects_the_cap(bot):
         with pytest.raises(NoGame):                                   # a server with no game yet
             bot.game.phase
         i = click(1)
+        i.response.is_done = lambda: True                              # already answered: the error goes in a follow-up
         await bot.tell_failure(i, NoGame("there is no game in this server yet"), NoGame("there is no game in this server yet"))
         assert "Can't do that: there is no game" in i.followup.send.await_args.args[0]
         i = admin_click(1, 999)

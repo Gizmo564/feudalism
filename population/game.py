@@ -65,7 +65,7 @@ class Game:
     def start(self, radius=None, seed=None, expected_players=None):
         """radius blank: the map is sized for expected_players, or for the people who joined."""
         if self.phase != "signup":
-            raise GameError("Open sign-ups first")
+            raise GameError("Can't start: this server's game is in the '%s' phase, not sign-ups. Use /admin open first (in this server)." % self.phase)
         if not self.signups:
             raise GameError("Nobody has joined yet")
         if radius is None:
@@ -220,7 +220,7 @@ class Game:
 
     def need_signup(self):
         if self.phase != "signup":
-            raise GameError("Sign-ups are not open. Use /admin open first")
+            raise GameError("Sign-ups are not open (this server's game is in the '%s' phase). Use /admin open first" % self.phase)
 
     def close_signups(self):
         """Stop taking /join without starting the game. Names already joined are kept."""

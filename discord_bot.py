@@ -156,7 +156,10 @@ async def say(interaction, text, file=None, public=False, **kwargs):
     kwargs["ephemeral"] = not public
     if file:
         kwargs["file"] = file
-    await interaction.response.send_message(text, **kwargs)
+    if interaction.response.is_done():          # we already answered "working on it" (see admin_start)
+        await interaction.followup.send(text, **kwargs)
+    else:
+        await interaction.response.send_message(text, **kwargs)
 
 
 async def run(interaction, fn, *args, public=False):
@@ -1288,6 +1291,8 @@ async def admin_start(interaction: discord.Interaction, radius: app_commands.Ran
     if is_admin(interaction):
         store.set("report_channel", interaction.channel_id)
         store.set("last_tick", time.time())
+        if game.phase == "signup":
+            await interaction.response.defer()      # building the map can take longer than Discord's 3 seconds to reply
     await admin_run(interaction, game.start, radius, None, expected_players, public=True)
     if is_admin(interaction) and game.phase == "running":
         for uid, text in game.start_messages().items():
