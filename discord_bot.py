@@ -263,7 +263,11 @@ def log_channel():
 async def join(interaction: discord.Interaction, name: str):
     try:
         if game.citizen_roles():            # Democracy modes: the role makes you a citizen, there is no sign-up
-            raise GameError("here citizens are enrolled by role: ask an admin for the %s role" % setting("citizen_role"))
+            if not holds_citizen_role(interaction.user):
+                raise GameError("here citizens are enrolled by role, and I can't see the %s role on you (I see: %s). Ask an admin for it" % (
+                    setting("citizen_role"), role_list(interaction.user)))
+            await enroll_member(interaction.user)
+            return await interaction.response.send_message("You are a citizen of this country; you are enrolled under your Discord name.", ephemeral=True)
         text = game.join(interaction.user.id, name)
     except GameError as e:
         return await interaction.response.send_message("Can't do that: %s" % e, ephemeral=True)
@@ -1321,8 +1325,13 @@ async def admin_clear(interaction: discord.Interaction):
 async def admin_start(interaction: discord.Interaction, radius: app_commands.Range[int, 3, 20] = None,
                       expected_players: app_commands.Range[int, 2, 60] = None, setup_by: discord.Member = None):
     if is_admin(interaction) and game.phase == "signup" and game.citizen_roles():
-        for member in interaction.guild.members:            # everyone with the citizen role is in, under their own name
+        # everyone with the citizen role is in, under their own name: the people the bot has met, you, and the founder
+        for member in [*interaction.guild.members, interaction.user, *([setup_by] if setup_by else [])]:
             await enroll_member(member)
+        if not game.signups:
+            return await say(interaction, "Can't do that: nobody has the %s role yet, as far as I can see. I see your roles as: %s. "
+                                          "Give the role to the citizens (members the bot hasn't met only show up once they use a bot command, "
+                                          "or when the Server Members Intent is on)." % (setting("citizen_role"), role_list(interaction.user)))
     if is_admin(interaction) and game.has_setup():          # a country with an economy: its founder sets it up first
         founder = setup_by or interaction.user
         try:
@@ -1344,6 +1353,10 @@ async def admin_start(interaction: discord.Interaction, radius: app_commands.Ran
         for uid, text in game.start_messages().items():
             if game.wants_dm(uid):
                 await dm(uid, text)
+
+
+def role_list(member):
+    return ", ".join(r.name for r in getattr(member, "roles", []) if r.name != "@everyone") or "no roles"
 
 
 def holds_citizen_role(member):
