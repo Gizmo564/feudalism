@@ -156,7 +156,10 @@ async def say(interaction, text, file=None, public=False, **kwargs):
     kwargs["ephemeral"] = not public
     if file:
         kwargs["file"] = file
-    await interaction.response.send_message(text, **kwargs)
+    if interaction.response.is_done():          # we already answered "working on it" (see admin_start)
+        await interaction.followup.send(text, **kwargs)
+    else:
+        await interaction.response.send_message(text, **kwargs)
 
 
 async def run(interaction, fn, *args, public=False):
@@ -473,12 +476,12 @@ class InfoView(discord.ui.View):
 
 
 class HelpView(discord.ui.View):
-    """Seven short help pages, one button each."""
+    """Short help pages, one button each (an extra Economy page in modes with an economy)."""
 
     def __init__(self, uid, g):
         super().__init__(timeout=900)
         self.uid, self.g = uid, g
-        for tab in guide.HELP_TABS:
+        for tab in guide.help_tabs(g.rules):
             b = discord.ui.Button(label=tab.capitalize(), style=discord.ButtonStyle.secondary)
             b.callback = self.show(tab)
             self.add_item(b)
@@ -1118,6 +1121,26 @@ async def autorefine(interaction: discord.Interaction, setting: app_commands.Cho
     await run(interaction, game_for(interaction.user.id).auto_refine, interaction.user.id, setting.value == "on")
 
 
+@tree.command(description="The country's numbers: output, money, unemployment, taxes, treasury")
+async def country(interaction: discord.Interaction):
+    await run(interaction, game_for(interaction.user.id).country, public=True)
+
+
+@tree.command(description="The wealth leaderboard")
+async def richest(interaction: discord.Interaction):
+    await run(interaction, game_for(interaction.user.id).richest, public=True)
+
+
+@tree.command(description="Borrow money from the bank (where the economy has loans)")
+async def loan(interaction: discord.Interaction, amount: app_commands.Range[int, 1, 100000]):
+    await run(interaction, game_for(interaction.user.id).borrow, interaction.user.id, amount)
+
+
+@tree.command(description="Pay back part of what you owe")
+async def repay(interaction: discord.Interaction, amount: app_commands.Range[int, 1, 100000]):
+    await run(interaction, game_for(interaction.user.id).repay, interaction.user.id, amount)
+
+
 @tree.command(description="Put an army (soldiers, tanks, guns) on a train on the same tile")
 async def board(interaction: discord.Interaction, train: int, army: int):
     await run(interaction, game_for(interaction.user.id).board, interaction.user.id, train, army)
@@ -1288,6 +1311,8 @@ async def admin_start(interaction: discord.Interaction, radius: app_commands.Ran
     if is_admin(interaction):
         store.set("report_channel", interaction.channel_id)
         store.set("last_tick", time.time())
+        if game.phase == "signup":
+            await interaction.response.defer()      # building the map can take longer than Discord's 3 seconds to reply
     await admin_run(interaction, game.start, radius, None, expected_players, public=True)
     if is_admin(interaction) and game.phase == "running":
         for uid, text in game.start_messages().items():
@@ -1507,6 +1532,8 @@ class RulesView(discord.ui.View):
         self.clear_items()
         every = self.g.rule_rows()
         for name, title in rulepanel.TABS:
+            if not any(r["tab"] == name for r in every):        # e.g. no Economy tab in a mode without an economy
+                continue
             waiting = sum(1 for r in every if r["tab"] == name and r["next"] is not None)
             b = discord.ui.Button(label=title + (" (%d)" % waiting if waiting else ""), row=0,
                                   style=discord.ButtonStyle.primary if name == self.tab else discord.ButtonStyle.secondary)
@@ -1682,7 +1709,17 @@ async def admin_rollback(interaction: discord.Interaction, tick: int):
     await admin_run(interaction, game.rollback, tick)
 
 
-@admin.command(name="end", description="End the game; the land leader wins")
+@admin.command(name="treasury", description="Show what the national treasury holds")
+async def admin_treasury(interaction: discord.Interaction):
+    await admin_run(interaction, lambda: "Treasury: " + (", ".join("%d %s" % (v, r) for r, v in game.world.get("treasury", {}).items() if v) or "empty"))
+
+
+@admin.command(name="pay", description="Pay a citizen out of the national treasury")
+async def admin_pay(interaction: discord.Interaction, user: discord.Member, resource: str, amount: int):
+    await admin_run(interaction, game.treasury_pay, user.id, resource.lower(), amount, public=True)
+
+
+@admin.command(name="end", description="End the game; the land leader wins (no winner in a one-country economy)")
 async def admin_end(interaction: discord.Interaction):
     await admin_run(interaction, game.end, public=True)
 

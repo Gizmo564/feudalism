@@ -253,12 +253,53 @@ def commands(rules):
         "/orders - see what you have queued for tonight",
         "/cancel - cancel one queued order by its number, or all of them",
         "/trade, /offers, /accept, /decline - deals with other players (open offers appear on the trade board)",
+        *(["/country, /richest, /loan, /repay - the country's numbers, the wealth leaderboard, borrowing"] if "economy" in rules else []),
         "/pact propose|accept|decline|break|list - recorded promises",
         "/tutorial - practise in a private test game",
     ])
 
 
-PAGES = {"basics": basics, "resources": resources, "goods": goods, "modes": modes, "war": war, "winning": winning, "commands": commands}
+def economy_page(rules):
+    "The economy as this mode's settings describe it, in words."
+    from . import economy as eco
+    e, cur = rules["economy"], eco.currency(rules)
+    lines = ["**The economy**"]
+    m = e["money"]
+    lines.append("Money: %s%s%s." % (
+        "%ss" % cur if cur else "none - trade goods for goods",
+        ", prices rise %d%% a night" % m["inflation_percent"] if m["inflation_percent"] else "",
+        ", savings lose %d%% a night" % m["coin_decay_percent"] if m["coin_decay_percent"] else ""))
+    if cur and m["max_price_per_unit"]:
+        lines.append("Price control: at most %d %ss per unit of goods in a trade." % (m["max_price_per_unit"], cur))
+    lines.append({"price": "Land is bought with the claim price%s." % (", which goes into the national treasury" if e["land"]["proceeds"] == "treasury" else ""), "free": "Land is free to claim.",
+                  "closed": "Land cannot be claimed by players."}[e["land"]["claims"]])
+    own = e["ownership"]["default"]
+    if own["owner"] < 100:
+        lines.append("What you make: %d%% is yours, %d%% goes to the national treasury, %d%% is shared by every citizen." % (
+            own["owner"], own["treasury"], own["commons"]))
+    for name in eco.TAXES:
+        t = e["taxes"][name]
+        if t["brackets"] or t["rate_percent"]:
+            how = "brackets " + ", ".join("%d%% from %d" % (r, a) for a, r in t["brackets"]) if t["brackets"] else "%d%%" % t["rate_percent"]
+            lines.append("%s tax: %s, paid in %s." % (name.capitalize(), how, eco.tax_res(rules, name) or "goods"))
+    lab = e["labor"]
+    if lab["basic_income"]:
+        lines.append("Basic income: %d %s each night for every citizen, from the treasury." % (lab["basic_income"], lab["paid_in"] or cur))
+    if lab["unemployment_benefit"]:
+        lines.append("Unemployment benefit: %d %s a night for each worker with no work." % (lab["unemployment_benefit"], lab["paid_in"] or cur))
+    b = e["banks"]
+    if b["enabled"] and cur:
+        lines.append("Loans (/loan, /repay): up to %d %ss, %d%% interest a night, %d%% paid back automatically." % (
+            b["max_loan"], cur, b["interest_percent"], b["repay_percent"]))
+    lines += ["", "/country shows the country's numbers and /richest the wealth leaderboard."]
+    return "\n".join(lines)
+
+
+def help_tabs(rules):
+    return HELP_TABS + (("economy",) if "economy" in rules else ())
+
+
+PAGES = {"economy": economy_page, "basics": basics, "resources": resources, "goods": goods, "modes": modes, "war": war, "winning": winning, "commands": commands}
 
 
 def help_page(rules, tab):

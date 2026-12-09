@@ -4,7 +4,7 @@ import json
 import os
 import random
 
-from . import advice, guide, infopage, pacts, rulepanel, world as W, tick, trade, victory, views, ruleset
+from . import advice, economy, guide, infopage, pacts, rulepanel, world as W, tick, trade, victory, views, ruleset
 from .hexes import neighbors
 
 RULES_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "rules")
@@ -65,7 +65,7 @@ class Game:
     def start(self, radius=None, seed=None, expected_players=None):
         """radius blank: the map is sized for expected_players, or for the people who joined."""
         if self.phase != "signup":
-            raise GameError("Open sign-ups first")
+            raise GameError("Can't start: this server's game is in the '%s' phase, not sign-ups. Use /admin open first (in this server)." % self.phase)
         if not self.signups:
             raise GameError("Nobody has joined yet")
         if radius is None:
@@ -179,6 +179,10 @@ class Game:
 
     def end(self):
         self.need_running()
+        if self.rules.get("peace"):                       # one country, nobody to win
+            self.phase = "over"
+            self.save()
+            return "The game is over. Everyone shared one country, so there is no winner."
         rows = victory.end_game(self.world, self.rules)
         self.phase = "over"
         self.save()
@@ -220,7 +224,7 @@ class Game:
 
     def need_signup(self):
         if self.phase != "signup":
-            raise GameError("Sign-ups are not open. Use /admin open first")
+            raise GameError("Sign-ups are not open (this server's game is in the '%s' phase). Use /admin open first" % self.phase)
 
     def close_signups(self):
         """Stop taking /join without starting the game. Names already joined are kept."""
@@ -831,6 +835,68 @@ class Game:
             i + 1, r["name"], " (%s)" % r["rank"] if r.get("rank") else "", r["land"], r["population"],
             "" if r["alive"] else " (fallen)") for i, r in enumerate(rows[:15]))
         return "\n".join([table] + advice.race(self.world, self.rules))
+
+    # ---------- the economy (see economy.py) ----------
+
+    def need_economy(self):
+        self.need_running()
+        if not economy.on(self.rules):
+            raise GameError("This mode has no economy settings.")
+
+    def money_word(self):
+        return economy.currency(self.rules) or "goods"
+
+    def borrow(self, uid, amount):
+        self.need_economy()
+        try:
+            text = economy.borrow(self.world, self.rules, self.nid(uid), amount)
+        except ValueError as e:
+            raise GameError(str(e))
+        self.save()
+        return text
+
+    def repay(self, uid, amount):
+        self.need_economy()
+        try:
+            text = economy.repay(self.world, self.rules, self.nid(uid), amount)
+        except ValueError as e:
+            raise GameError(str(e))
+        self.save()
+        return text
+
+    def country(self):
+        "The country's numbers: output, money, unemployment, taxes, treasury, debt, inequality."
+        self.need_economy()
+        s = economy.stats(self.world, self.rules)
+        say = lambda d: ", ".join("%d %s" % (v, r) for r, v in d.items() if v) or "nothing"
+        cur = self.money_word()
+        return "\n".join([
+            "**%s** - night %d" % (self.rules.get("country", {}).get("name", "The country"), self.world["tick"]),
+            "Citizens: %d. Made last night: %d units. %s held: %d." % (s["citizens"], s["output"], cur.capitalize(), s["money_held"]),
+            "Unemployment: %d%%. Inequality (0 equal, 100 one holds all): %d. Prices: %d%% of the start." % (
+                s["unemployment_percent"], s["inequality"], s["price_level"]),
+            "Treasury: %s. Taxes collected last night: %s. Benefits paid: %d." % (say(s["treasury"]), say(s["tax_last"]), s["benefits_last"]),
+            "Owed in loans: %d." % s["debt"]])
+
+    def richest(self):
+        "The wealth leaderboard: money plus land value, less debt."
+        self.need_economy()
+        rows = economy.stats(self.world, self.rules)["richest"]
+        return "\n".join("%d. %s - %d" % (i + 1, name, w) for i, (w, name) in enumerate(rows[:15]))
+
+    def treasury_pay(self, uid, resource, amount):
+        "Admin: give a citizen something out of the national treasury."
+        self.need_economy()
+        nid = self.nid(uid)
+        have = economy.vault(self.world).get(resource, 0)
+        if resource not in self.rules["resources"] or not isinstance(amount, int) or amount <= 0:
+            raise GameError("Give a real resource and a whole number above 0.")
+        if amount > have:
+            raise GameError("The treasury only holds %d %s." % (have, resource))
+        economy.vault(self.world)[resource] = have - amount
+        self.world["nations"][nid]["resources"][resource] += amount
+        self.save()
+        return "Paid %d %s from the treasury to %s." % (amount, resource, self.world["nations"][nid]["name"])
 
     def public_events(self):
         """The last night's public events (empty while fog of war hides them)."""

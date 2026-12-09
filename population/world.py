@@ -264,6 +264,9 @@ def new_world(rules, names, radius, seed):
         "trades": [], "shipments": [], "caravans": [], "events": {}, "winner": None,
         "next_army_id": 1, "next_trade_id": 1, "next_caravan_id": 1,
     }
+    if "economy" in rules:                                         # see economy.py
+        world.update({"treasury": {rules["economy"]["money"]["currency"]: rules["economy"]["treasury"]["start"]},
+                      "price_level": 100, "loans": {}, "econ_last": {"taxes": {}, "benefits": 0, "interest": 0}})
     make_tiles(rules, rng, within("0,0", radius), world["tiles"])
     for name in names:
         place_nation(world, rules, name, rng, list(world["tiles"]), dict(rules["start"]["resources"]))

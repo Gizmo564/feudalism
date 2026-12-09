@@ -55,8 +55,28 @@ RULES = [
 for _res in ("food", "wood", "stone", "ore", "oil", "coal", "livestock"):
     RULES.append(("start_" + _res, "Starting " + _res, "number", ("start", "resources", _res), 0, (0, 1000, 5),
                   "How much %s a new nation starts with. Only nations created after the change are affected." % _res, "start"))
+# the economy (only in modes whose ruleset has an "economy" block; see economy.py). Tax brackets in the ruleset win over a flat rate.
+_ECO = "economy"
+for _key, _label, _path, _lims, _note in [
+    ("eco_inflation", "Inflation (% a night)", ("money", "inflation_percent"), (0, 50, 1), "Land and building prices rise by this much every night."),
+    ("eco_decay", "Coin decay (% a night)", ("money", "coin_decay_percent"), (0, 50, 1), "Coins held lose this much every night, so saving costs something."),
+    ("eco_price_cap", "Price cap (coins per unit)", ("money", "max_price_per_unit"), (0, 100, 1), "A trade may ask at most this many coins per unit of goods. 0 means no limit."),
+    ("eco_claim_price", "Land price (% of normal)", ("land", "price_percent"), (0, 500, 25), "Multiplies what claiming land costs. Land can also be made free or closed in the ruleset."),
+    ("eco_income_tax", "Income tax (%)", ("taxes", "income", "rate_percent"), (0, 100, 5), "Share of each night's income that goes to the treasury. Brackets in the ruleset replace this flat rate."),
+    ("eco_property_tax", "Property tax (%)", ("taxes", "property", "rate_percent"), (0, 100, 1), "Share of your land's value paid every night."),
+    ("eco_sales_tax", "Sales tax (%)", ("taxes", "sales", "rate_percent"), (0, 100, 1), "Share of the money or goods a seller receives in a trade that goes to the treasury."),
+    ("eco_wealth_tax", "Wealth tax (%)", ("taxes", "wealth", "rate_percent"), (0, 100, 1), "Share of what you hold, taken every night."),
+    ("eco_basic_income", "Basic income (per citizen)", ("labor", "basic_income"), (0, 1000, 1), "Paid to every citizen every night, from the treasury (shared out if it runs short)."),
+    ("eco_unemployment", "Unemployment benefit (per idle worker)", ("labor", "unemployment_benefit"), (0, 1000, 1), "Paid every night for each worker with no work."),
+    ("eco_banks", "Banks and loans", ("banks", "enabled"), None, "Citizens can borrow with /loan and pay back with /repay."),
+    ("eco_interest", "Loan interest (% a night)", ("banks", "interest_percent"), (0, 100, 1), "Added to every debt each night."),
+    ("eco_max_loan", "Most one citizen can owe", ("banks", "max_loan"), (0, 10000, 50), "The loan limit per citizen."),
+    ("eco_state_share", "State share of everything made (%)", ("ownership", "default", "treasury"), (0, 100, 5), "This share of what is produced goes to the national treasury."),
+    ("eco_commons_share", "Shared share of everything made (%)", ("ownership", "default", "commons"), (0, 100, 5), "This share is split evenly among all citizens. The rest stays with whoever made it."),
+]:
+    RULES.append((_key, _label, "switch" if _lims is None else "number", (_ECO,) + _path, False if _lims is None else 0, _lims, _note, "economy"))
 # the tabs of the admin's panel, in order
-TABS = [("game", "Game"), ("land", "Land"), ("trade", "Trade"), ("start", "Start")]
+TABS = [("game", "Game"), ("land", "Land"), ("trade", "Trade"), ("start", "Start"), ("economy", "Economy")]
 BY_KEY = {r[0]: r for r in RULES}
 RISKY = {"workers"}
 # rules the panel hides until the admin presses "Show advanced rules"
@@ -65,6 +85,8 @@ ADVANCED = {"hidden_oil", "caravans", "trade_speed", "scarcity", "share_stone_pe
 
 
 def applies(rules, key):
+    if BY_KEY[key][7] == "economy":
+        return "economy" in rules
     if key in ("trade_water", "sea_speed"):
         return "port" in rules.get("buildings", {})
     if key == "steel_soldiers":
@@ -108,6 +130,10 @@ def check(rules, key, value):
     lo, hi, _ = limits
     if not isinstance(value, int) or not lo <= value <= hi:
         raise ValueError("%s must be from %d to %d" % (label(key), lo, hi))
+    shares = rules.get("economy", {}).get("ownership", {}).get("default", {})
+    other = {"eco_state_share": "commons", "eco_commons_share": "treasury"}.get(key)
+    if other and value + shares.get(other, 0) > 100:
+        raise ValueError("the state share and the shared share cannot add up to more than 100")
     return value
 
 
@@ -116,6 +142,9 @@ def apply(world, rules, key, value):
     for step in BY_KEY[key][3][:-1]:
         node = node[step]
     node[BY_KEY[key][3][-1]] = value
+    if key in ("eco_state_share", "eco_commons_share"):                  # the owner keeps the rest
+        shares = rules["economy"]["ownership"]["default"]
+        shares["owner"] = 100 - shares["treasury"] - shares["commons"]
     if world is None:
         return
     if key == "fog":

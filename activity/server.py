@@ -6,7 +6,7 @@ import time
 import aiohttp
 from aiohttp import web
 
-from population import advice, guide, infopage, mapnav, pacts, render, tick, views, world as W
+from population import advice, economy, guide, infopage, mapnav, pacts, render, tick, views, world as W
 from population.game import GameError
 
 STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
@@ -33,6 +33,15 @@ def over_data(game, nid):
                    for n in w["nations"]), key=lambda r: (-r["land"], -r["population"]))
     return {"winner": w["nations"][win["nation"]]["name"] if win else None, "reason": win["reason"] if win else "",
             "you_won": bool(win) and win["nation"] == nid, "rows": rows}
+
+
+def economy_data(game, nid):
+    "What the Country box shows (None in a mode with no economy)."
+    if not economy.on(game.rules):
+        return None
+    bank = game.rules["economy"]["banks"]
+    return {"country": game.country(), "richest": game.richest().split("\n")[:5], "money": game.money_word(),
+            "loans": bool(bank["enabled"] and economy.currency(game.rules)), "owe": economy.debt(game.world, nid)}
 
 
 def nation_data(game, uid, nid):
@@ -71,6 +80,8 @@ def nation_data(game, uid, nid):
         "advice": advice.advice(w, r, nid),
         "train_cost": game.fmt(r["soldier"]["train_cost"]),
         "steel": {"problem": tick.steel_problem(w, r, nid), "cost": game.fmt(tick.train_cost(r, True)) if tick.steel_cfg(r) else ""},
+        "peace": bool(r.get("peace")),
+        "economy": economy_data(game, nid),
         "trains": any(c.get("rail_only") for c in r.get("units", {}).values()),
         "units": [{"unit": u, "problem": tick.unit_problem(w, r, nid, u), "cost": game.fmt(tick.train_cost(r, False, u))} for u in r.get("units", {})],
         "contests": game.contests(nid),
@@ -260,6 +271,10 @@ def make_app(client_id, client_secret, find_game, call=discord_request, hooks=No
                 message = game.set_assign(uid, str(body.get("resource", "")), None if count is None else int(count))
             elif kind == "contest":
                 message = game.contest(uid, str(body.get("tile", "")), str(body.get("choice", "")))
+            elif kind == "loan":
+                message = game.borrow(uid, int(body.get("n")))
+            elif kind == "repay":
+                message = game.repay(uid, int(body.get("n")))
             elif kind == "dm":
                 message = game.set_dm(uid, bool(body.get("on")))
             else:

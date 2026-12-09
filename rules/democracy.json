@@ -1,5 +1,5 @@
 {
-  "name": "Democracy",
+  "name": "Democracy (Mixed)",
   "version": 1,
   "resources": [
     "food",
@@ -371,5 +371,57 @@
       "market"
     ]
   },
-  "public_land_percent": 10
+  "public_land_percent": 10,
+  "economy": {
+    "money": {
+      "currency": "coin",
+      "enabled": true,
+      "inflation_percent": 0,
+      "coin_decay_percent": 0,
+      "max_price_per_unit": 0
+    },
+    "land": {
+      "claims": "price",
+      "price_percent": 100,
+      "value": 20,
+      "proceeds": "treasury"
+    },
+    "ownership": {
+      "default": {
+        "owner": 100,
+        "treasury": 0,
+        "commons": 0
+      },
+      "resources": {}
+    },
+    "labor": {
+      "basic_income": 1,
+      "unemployment_benefit": 2,
+      "funded_by": "treasury"
+    },
+    "taxes": {
+      "income": {
+        "rate_percent": 10
+      },
+      "property": {
+        "rate_percent": 5
+      },
+      "sales": {
+        "rate_percent": 5
+      },
+      "wealth": {
+        "rate_percent": 0
+      }
+    },
+    "treasury": {
+      "start": 0
+    },
+    "banks": {
+      "enabled": true,
+      "lender": "treasury",
+      "interest_percent": 5,
+      "max_loan": 100,
+      "repay_percent": 10
+    }
+  }
 }

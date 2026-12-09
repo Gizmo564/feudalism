@@ -1,0 +1,45 @@
+{
+  "claim": {
+    "base": {
+      "coin": 0,
+      "wood": 3,
+      "stone": 1
+    },
+    "per_tile": {
+      "coin": 0,
+      "wood": 1
+    }
+  },
+  "start": {
+    "resources": {
+      "coin": 0
+    }
+  },
+  "economy": {
+    "money": {
+      "enabled": false
+    },
+    "taxes": {
+      "income": {
+        "rate_percent": 10,
+        "in": "food"
+      },
+      "property": {
+        "rate_percent": 0
+      },
+      "sales": {
+        "rate_percent": 0
+      }
+    },
+    "labor": {
+      "unemployment_benefit": 0,
+      "paid_in": "food",
+      "basic_income": 0
+    },
+    "banks": {
+      "enabled": false
+    }
+  },
+  "extends": "democracy",
+  "name": "Democracy (Barter)"
+}

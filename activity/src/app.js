@@ -306,10 +306,20 @@ function nationTab(n) {
         line("Food", food + " a night" + (n.food.nights == null ? "" : ", lasts about " + n.food.nights + " nights"))),
     box("Priorities (about how much each makes tonight)", ...n.priorities.map(prio), note(advanced ? "These only decide the resources you left on auto." :
         "0 turns a resource off, 5 is top. Only the proportions matter. Greyed resources need land that makes them.")),
-    box("Train " + n.soldier + "s", note("Each costs " + n.train_cost + " and a " + n.worker + ". Room for " + room + " more."), count, kind,
-        button("Train", () => send({action: "train", n: Number(count.value), steel: kind.value === "steel", unit: ["", "steel"].includes(kind.value) ? null : kind.value}), room ? "primary" : "off")),
+    ...(n.economy ? [countryBox(n.economy)] : []),
+    ...(n.peace ? [] : [box("Train " + n.soldier + "s", note("Each costs " + n.train_cost + " and a " + n.worker + ". Room for " + room + " more."), count, kind,
+        button("Train", () => send({action: "train", n: Number(count.value), steel: kind.value === "steel", unit: ["", "steel"].includes(kind.value) ? null : kind.value}), room ? "primary" : "off"))]),
     box("Advice", ...n.advice.map((a) => note("- " + a))),
   ];
+}
+
+function countryBox(e) {                                            // the country's numbers, the leaderboard, and loans
+  const amount = input("How many " + e.money + "?");
+  return box("The country", ...e.country.split("\n").map((l) => note(plain(l))),
+    box("Richest", ...e.richest.map((l) => note(l))),
+    ...(e.loans ? [note("You owe " + e.owe + " " + e.money + "."), amount,
+        el("div", {className: "pair"}, button("Borrow", () => send({action: "loan", n: Number(amount.value)}), "primary"),
+                                       button("Pay back", () => send({action: "repay", n: Number(amount.value)}), "plain"))] : []));
 }
 
 function tradeTab(n) {
