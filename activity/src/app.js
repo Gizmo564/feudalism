@@ -668,6 +668,73 @@ function showOver(me) {   // the game is over (or this nation has fallen): a cro
   $("over").style.display = "block";
 }
 
+function showWizard(setup, headers) {   // the founder's setup: choose a preset, adjust the economy, name the country, press Start
+  let state = setup, step = 0, msg = null;
+  const steps = () => [...state.steps, {id: "review", title: "Start"}];
+  const post = async (body) => {
+    try {
+      const got = await fetch("/.proxy/api/setup", {method: "POST", headers: {...headers, "Content-Type": "application/json"}, body: JSON.stringify(body)});
+      return await got.json();
+    } catch (e) { return {ok: false, message: "Could not reach the game."}; }
+  };
+  const change = async (body) => {
+    const res = await post(body);
+    if (res.ok && res.started) return location.reload();
+    msg = res.ok ? null : res.message;
+    if (res.ok && res.setup) state = res.setup;
+    draw();
+  };
+  const control = (f) => {
+    let c;
+    if (f.kind === "switch") {
+      c = el("input", {type: "checkbox", checked: !!f.value});
+      c.onchange = () => change({action: "set", key: f.key, value: c.checked});
+    } else if (f.kind === "choice") {
+      c = choose(f.limits.map((o) => [o, o]));
+      c.value = f.value;
+      c.onchange = () => change({action: "set", key: f.key, value: c.value});
+    } else {
+      c = el("input", {className: "field", type: f.kind === "number" ? "number" : "text", value: f.value});
+      if (f.kind === "number") { c.min = f.limits[0]; c.max = f.limits[1]; }
+      c.onchange = () => change({action: "set", key: f.key, value: f.kind === "number" ? Number(c.value) : c.value});
+    }
+    const hint = f.note + (state.brackets[f.key] ? " This preset uses brackets, shown as its first rate; a new flat rate replaces them." : "");
+    return el("label", {className: "wfield"}, el("span", {textContent: f.label}), c, ...(hint ? [note(hint)] : []));
+  };
+  const review = () => {
+    const v = Object.fromEntries(state.fields.map((f) => [f.key, f.value]));
+    const preset = state.presets.find((p) => p.id === state.preset);
+    return [box("Your country", line("Name", v.country_name), line("Starting point", preset ? preset.name : state.preset),
+                line("Citizens", String(state.players)), line("Map", v.radius ? "radius " + v.radius : "sized for the players")),
+            box("The economy", line("Money", v.money_on ? "coins" : "barter"), line("Land", v.claims), line("Income tax", v.income_tax + "%"),
+                line("Basic income", String(v.basic_income)), line("Loans", v.banks ? "yes, " + v.interest + "% a night" : "none")),
+            note("Pressing Start closes the setup and builds the map. Everyone is told.")];
+  };
+  const draw = () => {
+    const all = steps(), cur = all[step];
+    let body;
+    if (cur.id === "preset") {
+      body = state.presets.map((p) => {
+        const b = el("button", {className: "preset" + (p.id === state.preset ? " on" : ""), onclick: () => change({action: "preset", preset: p.id})},
+                     el("b", {textContent: p.name}), el("span", {textContent: p.summary}));
+        return b;
+      });
+    } else if (cur.id === "review") body = review();
+    else body = [box("", ...state.fields.filter((f) => f.step === cur.id).map(control))];
+    const back = button("Back", () => { step--; msg = null; draw(); }, step ? "plain" : "off");
+    const next = cur.id === "review" ? button("Start the game", () => change({action: "finish"}), "primary")
+                                     : button("Next", () => { step++; msg = null; draw(); }, "primary");
+    $("wizard").replaceChildren(el("h1", {textContent: "Found your country"}),
+      el("p", {className: "sub", textContent: "You were chosen to set up the economy. The game starts when you press Start, or on its own on " +
+        new Date(state.deadline * 1000).toLocaleString() + " with what is chosen so far."}),
+      el("div", {className: "steps"}, ...all.map((s, i) => el("span", {className: "dot" + (i === step ? " on" : ""), textContent: (i + 1) + ". " + s.title}))),
+      ...(msg ? [el("div", {className: "bad", textContent: msg})] : []), ...body, el("div", {className: "pair nav"}, back, next));
+  };
+  $("status").style.display = "none";
+  $("wizard").style.display = "block";
+  draw();
+}
+
 function showIntro(me) {   // first launch only: a quick look at the game and how to win
   let seen = false;
   try { seen = localStorage.getItem("intro") === "1"; } catch (e) {}
@@ -698,6 +765,8 @@ async function main() {
   await sdk.commands.authenticate({access_token});
   const headers = {Authorization: "Bearer " + access_token, "X-Guild-Id": sdk.guildId || ""};   // which server this game belongs to
   const me = await (await fetch("/.proxy/api/me", {headers})).json();
+  if (me.setup) return showWizard(me.setup, headers);
+  if (me.setting_up) return say("Hello " + me.name + ". The country's founder is setting up the economy; the game starts as soon as they finish.");
   if (!me.nation) return say("Hello " + me.name + ". You are not in a running game.");
   if (me.over || me.fallen) return showOver(me);
   const data = await (await fetch("/.proxy/api/map", {headers})).json();

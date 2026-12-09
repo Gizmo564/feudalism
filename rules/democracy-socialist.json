@@ -52,5 +52,6 @@
     }
   },
   "extends": "democracy",
-  "name": "Democracy (Socialist)"
+  "name": "Democracy (Socialist)",
+  "summary": "Free land, half of everything made shared by all, high progressive taxes and a basic income."
 }

@@ -26,5 +26,6 @@
     }
   },
   "extends": "democracy",
-  "name": "Democracy (Capitalist)"
+  "name": "Democracy (Capitalist)",
+  "summary": "Low taxes, no benefits, private ownership; a bank lends new money and prices creep up."
 }

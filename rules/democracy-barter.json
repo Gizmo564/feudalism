@@ -41,5 +41,6 @@
     }
   },
   "extends": "democracy",
-  "name": "Democracy (Barter)"
+  "name": "Democracy (Barter)",
+  "summary": "No money: goods trade for goods, land costs wood and stone, and the tax is paid in food."
 }

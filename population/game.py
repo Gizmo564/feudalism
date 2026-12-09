@@ -3,8 +3,9 @@ Errors that a player should see are raised as GameError."""
 import json
 import os
 import random
+import time
 
-from . import advice, economy, guide, infopage, pacts, rulepanel, world as W, tick, trade, victory, views, ruleset
+from . import advice, economy, guide, wizard, infopage, pacts, rulepanel, world as W, tick, trade, victory, views, ruleset
 from .hexes import neighbors
 
 RULES_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "rules")
@@ -39,9 +40,11 @@ class Game:
         self.signups_closed = store.get("signups_closed", False)
         self.pending_rules = store.get("pending_rules", {})   # {rule key: new value}, applied at the next tick
         self.dm_optin = store.get("dm_optin", [])             # discord user ids that chose to get DMs (off for everyone by default)
+        self.mode_file = store.get("mode_file")               # the rules file /admin open chose
+        self.setup = store.get("setup")                       # the founder's wizard: {"by", "preset", "set", "channel", "expected", "deadline"}
 
     def save(self):
-        for k in ("phase", "signups", "players", "world", "rules", "pending_rules", "signups_closed", "dm_optin"):
+        for k in ("phase", "signups", "players", "world", "rules", "pending_rules", "signups_closed", "dm_optin", "mode_file", "setup"):
             self.store.set(k, getattr(self, k))
 
     # ---------- setup (admin) ----------
@@ -54,6 +57,7 @@ class Game:
             raise GameError("A game is already running")
         self.rules = ruleset.load(path)
         self.pending_rules, self.signups_closed = {}, False
+        self.mode_file, self.setup = mode, None
         self.phase, self.signups, self.players, self.world = "signup", [], {}, None
         self.save()
         return "Sign-ups are open for **%s**. Players use /join." % self.rules["name"]
@@ -64,6 +68,8 @@ class Game:
 
     def start(self, radius=None, seed=None, expected_players=None):
         """radius blank: the map is sized for expected_players, or for the people who joined."""
+        if self.phase == "setup":
+            raise GameError("The founder is still setting up the country. Use /admin skipsetup to start now with what is chosen so far.")
         if self.phase != "signup":
             raise GameError("Can't start: this server's game is in the '%s' phase, not sign-ups. Use /admin open first (in this server)." % self.phase)
         if not self.signups:
@@ -77,6 +83,100 @@ class Game:
         self.store.snapshot(0, W.to_json(self.world))
         self.save()
         return "**%s** has begun with %d nations on a radius-%d map." % (self.rules["name"], len(self.signups), radius)
+
+    # ---------- the founder's setup wizard (modes with an economy; see wizard.py) ----------
+
+    SETUP_HOURS = 48
+
+    def has_setup(self):
+        "True if /admin start should hand the country to a founder first."
+        return self.phase == "signup" and economy.on(self.rules) and self.mode_file in [p for p, _ in wizard.presets()]
+
+    def start_setup(self, by, channel=None, radius=None, expected_players=None, now=None):
+        "Close sign-ups and let `by` (a Discord user id) found the country before the world is built."
+        if self.phase != "signup":
+            raise GameError("Can't start: this server's game is in the '%s' phase, not sign-ups. Use /admin open first (in this server)." % self.phase)
+        if not self.signups:
+            raise GameError("Nobody has joined yet")
+        chosen = {"radius": radius} if radius else {}
+        self.setup = {"by": str(by), "preset": self.mode_file, "set": chosen, "channel": channel, "expected": expected_players,
+                      "deadline": (time.time() if now is None else now) + self.SETUP_HOURS * 3600}
+        self.phase, self.signups_closed = "setup", True
+        self.save()
+        return ("%d citizens have joined. Their founder is setting up the country in the Activity (/play); the game starts when they "
+                "finish, or on its own in %d hours." % (len(self.signups), self.SETUP_HOURS))
+
+    def need_setup(self):
+        if self.phase != "setup" or not self.setup:
+            raise GameError("Nobody is setting up a country right now.")
+
+    def founder_check(self, uid):
+        self.need_setup()
+        if str(uid) != self.setup["by"]:
+            raise GameError("Only the founder can change the setup.")
+
+    def draft(self):
+        "The founder's rules and radius so far."
+        try:
+            return wizard.build_rules(self.setup["preset"], self.setup["set"])
+        except ValueError as e:
+            raise GameError(str(e))
+
+    def wizard_state(self, uid):
+        "Everything the Activity's wizard shows for the founder."
+        self.founder_check(uid)
+        rules, radius = self.draft()
+        vals = wizard.values(rules, radius)
+        return {"preset": self.setup["preset"], "deadline": self.setup["deadline"], "players": len(self.signups),
+                "presets": [{"id": p, "name": r["name"], "summary": r.get("summary", "")} for p, r in wizard.presets()],
+                "steps": [{"id": i, "title": t} for i, t in wizard.STEPS],
+                "fields": [{"key": f["key"], "step": f["step"], "label": f["label"], "kind": f["kind"],
+                            "limits": f["limits"], "note": f["note"], "value": vals[f["key"]]} for f in wizard.FIELDS],
+                "brackets": {k: bool(rules["economy"]["taxes"][t]["brackets"]) for k, t in wizard.TAX_KEYS.items()}}
+
+    def wizard_set(self, uid, key, value):
+        "Change one setting; refused (and nothing changes) if the result would not be a valid economy."
+        self.founder_check(uid)
+        try:
+            wizard.clean(key, value)
+            tried = dict(self.setup["set"], **{key: wizard.clean(key, value)})
+            wizard.build_rules(self.setup["preset"], tried)
+        except ValueError as e:
+            raise GameError(str(e))
+        self.setup["set"] = tried
+        self.save()
+
+    def wizard_preset(self, uid, preset):
+        "Start over from another preset (only the country's name and map size are kept)."
+        self.founder_check(uid)
+        if preset not in [p for p, _ in wizard.presets()]:
+            raise GameError("Unknown preset.")
+        keep = {k: v for k, v in self.setup["set"].items() if k in ("country_name", "radius")}
+        self.setup.update({"preset": preset, "set": keep})
+        self.save()
+
+    def finish_setup(self, uid=None):
+        "Build the world from the wizard's choices. uid=None is the system or an admin (time-out or skip)."
+        if uid is not None:
+            self.founder_check(uid)
+        self.need_setup()
+        rules, radius = self.draft()
+        setup, old_rules = self.setup, self.rules
+        self.rules, self.phase, self.signups_closed = rules, "signup", False
+        try:
+            text = self.start(radius, None, setup["expected"])
+        except GameError:
+            self.rules, self.phase, self.signups_closed = old_rules, "setup", True
+            raise
+        self.setup = None
+        if setup.get("channel"):
+            self.store.set("report_channel", setup["channel"])
+        self.store.set("last_tick", time.time())
+        self.save()
+        return text
+
+    def setup_overdue(self, now=None):
+        return self.phase == "setup" and bool(self.setup) and (time.time() if now is None else now) >= self.setup["deadline"]
 
     def add_player(self, uid, name):
         """Admin: add someone after the game started (late join)."""

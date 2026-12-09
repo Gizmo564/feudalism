@@ -384,3 +384,127 @@ def test_new_land_from_expanding_is_partly_public_too(tmp_path):
     feud = setup(tmp_path / "f" if (tmp_path / "f").mkdir() is None else tmp_path, mode="feudalism")
     feud.expand(1)
     assert not any(t.get("public") for t in feud.world["tiles"].values())
+
+
+# ---------- the founder's setup wizard ----------
+
+def opened(tmp_path, mode="democracy", players=3):
+    g = Game(Store(str(tmp_path / "w.db")))
+    g.open_signup(mode)
+    for i in range(players):
+        g.join(100 + i, "P%d" % i)
+    return g
+
+
+def test_start_setup_closes_signups_and_waits_for_the_founder(tmp_path):
+    from population.game import GameError
+    g = opened(tmp_path)
+    assert g.has_setup()
+    g.start_setup(101, channel=55, expected_players=8)
+    assert g.phase == "setup" and g.signups_closed and g.world is None
+    with pytest.raises(GameError):
+        g.join(999, "Late")
+    assert not g.has_setup()                                       # already in setup
+    with pytest.raises(GameError, match="Only the founder"):
+        g.wizard_state(100)                                        # somebody else
+    assert g.wizard_state(101)["preset"] == "democracy"
+
+
+def test_modes_without_an_economy_have_no_setup(tmp_path):
+    g = opened(tmp_path, mode="feudalism")
+    assert not g.has_setup()
+
+
+def test_nobody_joined_means_no_setup(tmp_path):
+    from population.game import GameError
+    g = opened(tmp_path, players=0)
+    with pytest.raises(GameError, match="Nobody"):
+        g.start_setup(1)
+
+
+def test_the_founder_sets_things_and_bad_values_change_nothing(tmp_path):
+    from population.game import GameError
+    g = opened(tmp_path)
+    g.start_setup(101)
+    g.wizard_set(101, "income_tax", 35)
+    g.wizard_set(101, "country_name", "Elbonia")
+    assert g.draft()[0]["economy"]["taxes"]["income"]["rate_percent"] == 35
+    for key, bad in (("income_tax", 500), ("claims", "sometimes"), ("country_name", "x"), ("nonsense", 1), ("inflation", True)):
+        with pytest.raises(GameError):
+            g.wizard_set(101, key, bad)
+    assert g.setup["set"] == {"income_tax": 35, "country_name": "Elbonia"}
+    g.wizard_set(101, "state_share", 60)
+    with pytest.raises(GameError, match="more than 100"):
+        g.wizard_set(101, "commons_share", 50)
+    assert "commons_share" not in g.setup["set"]
+
+
+def test_a_flat_rate_replaces_the_presets_brackets(tmp_path):
+    g = opened(tmp_path, mode="democracy-socialist")
+    g.start_setup(101)
+    assert g.wizard_state(101)["brackets"]["income_tax"] is True
+    g.wizard_set(101, "income_tax", 20)
+    assert g.draft()[0]["economy"]["taxes"]["income"]["brackets"] == [] and g.wizard_state(101)["brackets"]["income_tax"] is False
+
+
+def test_changing_the_preset_resets_choices_but_keeps_name_and_size(tmp_path):
+    g = opened(tmp_path)
+    g.start_setup(101)
+    g.wizard_set(101, "income_tax", 35)
+    g.wizard_set(101, "country_name", "Elbonia")
+    g.wizard_set(101, "radius", 6)
+    g.wizard_preset(101, "democracy-barter")
+    assert g.setup["set"] == {"country_name": "Elbonia", "radius": 6}
+    assert g.wizard_state(101)["preset"] == "democracy-barter"
+    assert g.draft()[0]["economy"]["money"]["enabled"] is False
+
+
+def test_finishing_builds_the_world_with_the_chosen_economy(tmp_path):
+    g = opened(tmp_path)
+    g.start_setup(101, channel=77)
+    g.wizard_preset(101, "democracy-capitalist")
+    g.wizard_set(101, "country_name", "Elbonia")
+    g.wizard_set(101, "radius", 5)
+    g.wizard_set(101, "inflation", 7)
+    assert "begun" in g.finish_setup(101)
+    assert g.phase == "running" and g.setup is None and g.world["radius"] == 5
+    assert g.rules["country"]["name"] == "Elbonia" and g.rules["economy"]["money"]["inflation_percent"] == 7
+    assert g.rules["name"] == "Democracy (Capitalist)" and g.store.get("report_channel") == 77
+    assert g.players and g.world["treasury"] == {"coin": 0}
+
+
+def test_only_the_founder_can_finish_but_the_system_can_with_defaults(tmp_path):
+    from population.game import GameError
+    g = opened(tmp_path)
+    g.start_setup(101)
+    with pytest.raises(GameError):
+        g.finish_setup(100)
+    assert g.phase == "setup"
+    g.finish_setup()                                              # an admin or the time-out
+    assert g.phase == "running" and g.rules["name"] == "Democracy (Mixed)"
+
+
+def test_the_setup_times_out_after_48_hours(tmp_path):
+    g = opened(tmp_path)
+    g.start_setup(101, now=1000.0)
+    assert g.setup["deadline"] == 1000.0 + 48 * 3600
+    assert not g.setup_overdue(1000.0 + 48 * 3600 - 1) and g.setup_overdue(1000.0 + 48 * 3600)
+    assert not opened(tmp_path / "x" if (tmp_path / "x").mkdir() is None else tmp_path).setup_overdue()   # no setup, never overdue
+
+
+def test_setup_survives_a_restart(tmp_path):
+    g = opened(tmp_path)
+    g.start_setup(101)
+    g.wizard_set(101, "income_tax", 35)
+    again = Game(Store(str(tmp_path / "w.db")))
+    assert again.phase == "setup" and again.setup["set"] == {"income_tax": 35} and again.wizard_state(101)["fields"]
+
+
+def test_a_failed_finish_leaves_the_setup_in_place(tmp_path):
+    from population.game import GameError
+    g = opened(tmp_path)
+    g.start_setup(101)
+    g.signups = []                                                # nobody left, so the world cannot be built
+    with pytest.raises(GameError):
+        g.finish_setup(101)
+    assert g.phase == "setup" and g.signups_closed and g.rules["name"] == "Democracy (Mixed)"

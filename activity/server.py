@@ -146,7 +146,10 @@ def make_app(client_id, client_secret, find_game, call=discord_request, hooks=No
         nid = game.players.get(str(user["id"])) if game else None
         live = bool(game) and game.phase in ("running", "over") and nid is not None
         nation = game.world["nations"][nid]["name"] if live else None
+        founding = bool(game) and game.phase == "setup" and bool(game.setup)
         return web.json_response({"id": user["id"], "name": user.get("global_name") or user["username"], "nation": nation,
+                                  "setup": game.wizard_state(user["id"]) if founding and game.setup["by"] == str(user["id"]) else None,
+                                  "setting_up": founding,
                                   "fallen": live and not game.world["nations"][nid]["alive"],
                                   "over": over_data(game, nid) if live else None, "mode": game.rules["name"].lower() if live else None,
                                   "win": guide.winning(game.rules).split("\n\n")[0].replace("**", "").split("\n", 1)[1] if live else None})
@@ -215,6 +218,34 @@ def make_app(client_id, client_secret, find_game, call=discord_request, hooks=No
         if game is None or game.phase != "running" or nid is None:
             return web.json_response({"error": "not in a running game"}, status=404)
         return web.json_response(nation_data(game, int(user["id"]), nid))
+
+    async def setup(request):
+        """The founder's wizard: pick a preset, change a setting, or press Start."""
+        user = await asker(request)
+        if user is None:
+            return web.json_response({"error": "not logged in"}, status=401)
+        game = here(request)
+        if game is None or game.phase != "setup":
+            return web.json_response({"ok": False, "message": "Nobody is setting up a country right now."}, status=404)
+        try:
+            body = await request.json()
+            uid, kind = user["id"], body.get("action")
+            started = None
+            if kind == "preset":
+                game.wizard_preset(uid, str(body.get("preset", "")))
+            elif kind == "set":
+                game.wizard_set(uid, str(body.get("key", "")), body.get("value"))
+            elif kind == "finish":
+                started = game.finish_setup(uid)
+                await safely(hooks.get("started"), request.headers.get("X-Guild-Id", ""), started)
+            else:
+                return web.json_response({"ok": False, "message": "Unknown action."}, status=400)
+        except (GameError, ValueError, TypeError) as e:
+            return web.json_response({"ok": False, "message": str(e)}, status=400)
+        game.store.set("last_activity", time.time())
+        if started:
+            return web.json_response({"ok": True, "started": True, "message": started})
+        return web.json_response({"ok": True, "setup": game.wizard_state(uid)})
 
     async def order(request):
         """Place or clear an order. The game's own checks decide whether it is allowed, exactly as in Discord."""
@@ -306,6 +337,7 @@ def make_app(client_id, client_secret, find_game, call=discord_request, hooks=No
         app.router.add_get(prefix + "/api/tile", tile_data)
         app.router.add_get(prefix + "/api/nation", nation)
         app.router.add_post(prefix + "/api/order", order)
+        app.router.add_post(prefix + "/api/setup", setup)
         app.router.add_static(prefix + "/static", STATIC)
     app.router.add_get("/", index)
     return app
