@@ -271,6 +271,7 @@ def economy_page(rules):
         ", savings lose %d%% a night" % m["coin_decay_percent"] if m["coin_decay_percent"] else ""))
     if cur and m["max_price_per_unit"]:
         lines.append("Price control: at most %d %ss per unit of goods in a trade." % (m["max_price_per_unit"], cur))
+    lines.append("You are a citizen if you have the server's citizen role; there is no /join.")
     lines.append({"price": "Land is bought with the claim price%s." % (", which goes into the national treasury" if e["land"]["proceeds"] == "treasury" else ""), "free": "Land is free to claim.",
                   "closed": "Land cannot be claimed by players."}[e["land"]["claims"]])
     own = e["ownership"]["default"]

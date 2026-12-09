@@ -48,11 +48,14 @@ DM_REPORTS = os.environ.get("DM_REPORTS", "1").strip().lower() not in ("0", "fal
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 SETTING_DEFAULTS = {"tick_time": TICK_TIME, "tick_tz": TICK_TZ, "tick_minutes": TICK_MINUTES, "admin_role": ADMIN_ROLE,
-                    "dm_reports": "1" if DM_REPORTS else "0", "advanced_mode": "1", "hoist_roles": "1"}      # each server can override these with /admin settings
+                    "dm_reports": "1" if DM_REPORTS else "0", "advanced_mode": "1", "hoist_roles": "1", "citizen_role": "citizen"}      # each server can override these with /admin settings
 games = Games(os.environ.get("GAMES_DIR", "games"), int(os.environ.get("MAX_GAMES", "20") or 20))   # one game per server
 game = ThisServer(games, "game")        # the game of the server the current command came from
 store = ThisServer(games, "store")
-client = discord.Client(intents=discord.Intents.default())   # no privileged intents needed
+MEMBERS_INTENT = os.environ.get("MEMBERS_INTENT", "") == "1"    # needs "Server Members Intent" switched on in the Discord developer portal
+intents = discord.Intents.default()
+intents.members = MEMBERS_INTENT                              # off by default: otherwise no privileged intents are needed
+client = discord.Client(intents=intents)
 remember_server(client._connection)     # so game and store know which server a command came from
 tree = app_commands.CommandTree(client)
 admin = app_commands.Group(name="admin", description="Admin commands")
@@ -259,6 +262,8 @@ def log_channel():
 @app_commands.describe(name="Your nation's name (2-20 characters)")
 async def join(interaction: discord.Interaction, name: str):
     try:
+        if game.citizen_roles():            # Democracy modes: the role makes you a citizen, there is no sign-up
+            raise GameError("here citizens are enrolled by role: ask an admin for the %s role" % setting("citizen_role"))
         text = game.join(interaction.user.id, name)
     except GameError as e:
         return await interaction.response.send_message("Can't do that: %s" % e, ephemeral=True)
@@ -1315,6 +1320,9 @@ async def admin_clear(interaction: discord.Interaction):
                        setup_by="Economy modes: who sets up the country first, in the Activity (you, if left blank)")
 async def admin_start(interaction: discord.Interaction, radius: app_commands.Range[int, 3, 20] = None,
                       expected_players: app_commands.Range[int, 2, 60] = None, setup_by: discord.Member = None):
+    if is_admin(interaction) and game.phase == "signup" and game.citizen_roles():
+        for member in interaction.guild.members:            # everyone with the citizen role is in, under their own name
+            await enroll_member(member)
     if is_admin(interaction) and game.has_setup():          # a country with an economy: its founder sets it up first
         founder = setup_by or interaction.user
         try:
@@ -1336,6 +1344,24 @@ async def admin_start(interaction: discord.Interaction, radius: app_commands.Ran
         for uid, text in game.start_messages().items():
             if game.wants_dm(uid):
                 await dm(uid, text)
+
+
+def holds_citizen_role(member):
+    want = setting("citizen_role").strip().lower()
+    return any(r.name.strip().lower() == want for r in getattr(member, "roles", []))
+
+
+async def enroll_member(member):
+    "Make a member with the citizen role a citizen under their display name (does nothing if they already are one)."
+    if getattr(member, "bot", False) or not holds_citizen_role(member):
+        return
+    try:
+        enrolled = game.enroll(member.id, member.display_name)
+    except GameError as e:                       # e.g. no free spot for a late citizen: an admin can still /admin addplayer
+        logging.getLogger("feudalism").warning("could not enroll %s: %s", member.display_name, e)
+        return
+    if enrolled and game.phase == "running":
+        await dm(member.id, "You are now a citizen of %s as **%s**. Open /play to see your land." % (member.guild.name, game.world["nations"][game.players[str(member.id)]]["name"]))
 
 
 async def announce_started(text):
@@ -1896,6 +1922,16 @@ async def on_interaction(interaction: discord.Interaction):
     """Remember when someone last used the bot, so automatic updates wait for a quiet moment."""
     if games.get(current_server.get()):
         store.set("last_activity", time.time())
+        if interaction.guild and not MEMBERS_INTENT:          # no member events without the intent: enrol role holders when they first use the bot
+            await enroll_member(interaction.user)
+
+
+@client.event
+async def on_member_update(before, after):
+    """Someone was given the citizen role: they become a citizen (needs MEMBERS_INTENT=1)."""
+    if MEMBERS_INTENT and games.get(after.guild.id) and not holds_citizen_role(before) and holds_citizen_role(after):
+        current_server.set(after.guild.id)
+        await enroll_member(after)
 
 
 @client.event

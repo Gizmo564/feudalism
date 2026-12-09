@@ -542,7 +542,7 @@ def test_play_launches_the_activity(bot, monkeypatch):
 
 def admin_click(uid, server):
     i = click(uid)
-    i.guild_id, i.guild, i.channel_id = server, SimpleNamespace(name="Server %d" % server), 5
+    i.guild_id, i.guild, i.channel_id = server, SimpleNamespace(name="Server %d" % server, members=[]), 5
     i.permissions = SimpleNamespace(administrator=True)
     return i
 
@@ -724,4 +724,75 @@ def test_the_setup_times_out_in_the_ticker(bot, monkeypatch):
         g.start_setup(11, now=1.0)                                    # long overdue
         await bot.ticker.coro()
         assert g.phase == "running" and "didn't finish in time" in posted.await_args.args[0]
+    asyncio.run(go())
+
+
+def member(uid, name, *roles, bot=False, guild_name="Server"):
+    return SimpleNamespace(id=uid, display_name=name, bot=bot, roles=[SimpleNamespace(name=r) for r in roles],
+                           guild=SimpleNamespace(name=guild_name, id=999))
+
+
+def test_join_is_replaced_by_the_citizen_role_in_democracy(bot, monkeypatch):
+    async def go():
+        current_server.set(999)
+        await bot.admin_open.callback(admin_click(1, 999), SimpleNamespace(value="democracy"))
+        i = click(5)
+        i.guild_id = 999
+        await bot.join.callback(i, "Rory")
+        assert "enrolled by role" in i.response.send_message.await_args.args[0] and "citizen" in i.response.send_message.await_args.args[0]
+        assert bot.games.get(999).signups == []
+        current_server.set(SERVER)
+        await bot.join.callback(click(5), "Rory")                       # a mode without an economy still uses /join (the fixture game is running)
+    asyncio.run(go())
+
+
+def test_admin_start_enrolls_everyone_with_the_citizen_role(bot, monkeypatch):
+    monkeypatch.setattr(bot, "dm", AsyncMock())
+
+    async def go():
+        current_server.set(999)
+        await bot.admin_open.callback(admin_click(1, 999), SimpleNamespace(value="democracy"))
+        i = admin_click(1, 999)
+        i.guild.members = [member(11, "Ada", "Citizen"), member(12, "Ben", "something else"), member(13, "Bot", "citizen", bot=True),
+                           member(14, "Cy", "x", "CITIZEN")]
+        await bot.admin_start.callback(i, None, None, SimpleNamespace(id=11, mention="<@11>"))
+        g = bot.games.get(999)
+        assert [s["name"] for s in g.signups] == ["Ada", "Cy"] and g.phase == "setup"
+    asyncio.run(go())
+
+
+def test_role_holders_are_enrolled_on_first_use_without_the_members_intent(bot, monkeypatch):
+    monkeypatch.setattr(bot, "dm", AsyncMock())
+    monkeypatch.setattr(bot, "MEMBERS_INTENT", False)
+
+    async def go():
+        current_server.set(999)
+        await bot.admin_open.callback(admin_click(1, 999), SimpleNamespace(value="democracy"))
+        i = admin_click(1, 999)
+        i.user = member(21, "Dee", "citizen")
+        await bot.on_interaction(i)
+        assert [s["name"] for s in bot.games.get(999).signups] == ["Dee"]
+        i.user = member(22, "Eve")                                      # no role: nothing happens
+        await bot.on_interaction(i)
+        assert len(bot.games.get(999).signups) == 1
+    asyncio.run(go())
+
+
+def test_getting_the_role_later_joins_the_running_game(bot, monkeypatch):
+    sent = AsyncMock()
+    monkeypatch.setattr(bot, "dm", sent)
+    monkeypatch.setattr(bot, "MEMBERS_INTENT", True)
+
+    async def go():
+        current_server.set(999)
+        await bot.admin_open.callback(admin_click(1, 999), SimpleNamespace(value="democracy"))
+        g = bot.games.get(999)
+        g.join(11, "Ada")
+        g.start(5, seed=2)
+        before, after = member(30, "Fay"), member(30, "Fay", "Citizen")
+        await bot.on_member_update(before, after)
+        assert "30" in g.players and g.world["nations"][g.players["30"]]["name"] == "Fay"
+        assert sent.await_args.args[0] == 30 and "citizen" in sent.await_args.args[1]
+        await bot.on_member_update(after, after)                        # no change in roles: nothing
+        assert len(g.players) == 2
     asyncio.run(go())

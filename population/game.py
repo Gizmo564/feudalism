@@ -300,6 +300,38 @@ class Game:
 
     # ---------- players ----------
 
+    def citizen_roles(self):
+        "True in modes with an economy: citizens are enrolled by their Discord role instead of /join."
+        return bool(self.rules) and economy.on(self.rules)
+
+    def fit_name(self, name):
+        "A display name made into a valid, unused nation name (2 to 20 letters, a number added if it is taken)."
+        name = " ".join(str(name).split())[:20].strip() or "Citizen"
+        if len(name) < 2:
+            name += "_"
+        taken = {s["name"].lower() for s in self.signups} | {n["name"].lower() for n in (self.world or {}).get("nations", [])}
+        base, count = name, 1
+        while name.lower() in taken:
+            count += 1
+            name = base[:20 - len(str(count)) - 1] + " " + str(count)
+        return name
+
+    def enroll(self, uid, display_name):
+        """A citizen by role: signed up (before the game), or added to the running game, under their own name.
+        Returns True if they were new, False if they were already in or this mode doesn't use roles."""
+        uid = str(uid)
+        if not self.citizen_roles() or self.phase not in ("signup", "setup", "running"):
+            return False
+        if uid in self.players or any(s["uid"] == uid for s in self.signups):
+            return False
+        name = self.fit_name(display_name)
+        if self.phase == "running":
+            self.add_player(uid, name)
+        else:
+            self.signups.append({"uid": uid, "name": name})
+            self.save()
+        return True
+
     def check_name(self, name):
         if not 2 <= len(name) <= 20:
             raise GameError("Nation names are 2 to 20 characters")

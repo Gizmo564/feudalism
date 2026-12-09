@@ -97,6 +97,7 @@ SETTINGS = {
     "dm_reports": "allow night reports by DM (1 or 0); players still opt in themselves with /dms",
     "advanced_mode": "let players switch to advanced mode: exact worker counts, split armies (1 or 0)",
     "hoist_roles": "show each title (Lord, Baron...) as its own group in the member list (1 or 0)",
+    "citizen_role": "Democracy modes: the role whose members become citizens automatically (no /join)",
 }
 
 
@@ -116,8 +117,8 @@ def check_setting(name, text):
             raise GameError("'%s' is not a timezone name (try America/Denver)" % text)
     if name == "tick_minutes" and text and not (text.isdigit() and 1 <= int(text) <= 1440):
         raise GameError("tick_minutes is a number from 1 to 1440, or blank")
-    if name == "admin_role" and not 1 <= len(text) <= 50:
-        raise GameError("admin_role needs a name (up to 50 characters)")
+    if name in ("admin_role", "citizen_role") and not 1 <= len(text) <= 50:
+        raise GameError("%s needs a name (up to 50 characters)" % name)
     if name in ("dm_reports", "advanced_mode", "hoist_roles"):
         if text.lower() not in ("1", "0", "on", "off", "yes", "no"):
             raise GameError("%s is 1 or 0" % name)

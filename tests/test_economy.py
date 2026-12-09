@@ -508,3 +508,35 @@ def test_a_failed_finish_leaves_the_setup_in_place(tmp_path):
     with pytest.raises(GameError):
         g.finish_setup(101)
     assert g.phase == "setup" and g.signups_closed and g.rules["name"] == "Democracy (Mixed)"
+
+
+# ---------- citizens enrolled by role ----------
+
+def test_enroll_signs_citizens_up_under_their_own_name(tmp_path):
+    g = opened(tmp_path, players=0)
+    assert g.enroll(7, "Rory the Great") is True and g.signups == [{"uid": "7", "name": "Rory the Great"}]
+    assert g.enroll(7, "Rory the Great") is False                    # already in
+    assert g.enroll(8, "Rory the Great") is True and g.signups[1]["name"] == "Rory the Great 2"      # same name: a number
+    assert g.enroll(9, "x")  and g.signups[2]["name"] == "x_"                                          # too short
+    assert g.enroll(10, "A" * 40) and len(g.signups[3]["name"]) == 20                                  # too long
+    assert g.enroll(11, "   ") and g.signups[4]["name"] == "Citizen"
+
+
+def test_enroll_also_works_during_setup_and_in_a_running_game(tmp_path):
+    g = opened(tmp_path, players=1)
+    g.start_setup(100)
+    assert g.enroll(50, "Late") and any(s["uid"] == "50" for s in g.signups)
+    g.finish_setup()
+    assert "50" in g.players
+    assert g.enroll(51, "Later") and "51" in g.players and g.world["nations"][g.players["51"]]["name"] == "Later"
+    assert not g.enroll(51, "Later")
+
+
+def test_enroll_does_nothing_in_other_modes_or_before_a_game(tmp_path):
+    assert opened(tmp_path, mode="feudalism").enroll(7, "Rory") is False
+    assert Game(Store(str(tmp_path / "none.db"))).enroll(7, "Rory") is False
+    g = opened(tmp_path / "o" if (tmp_path / "o").mkdir() is None else tmp_path)
+    g.start_setup(100)
+    g.finish_setup()
+    g.end()
+    assert g.enroll(60, "Afterwards") is False                        # the game is over
