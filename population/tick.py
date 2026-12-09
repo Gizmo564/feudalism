@@ -4,7 +4,7 @@ import random
 from collections import deque
 
 from . import world as W
-from . import combat, trade, victory
+from . import combat, economy, trade, victory
 from .hexes import distance, neighbors
 
 ORDER_TYPES = ("claim", "build", "upgrade", "train", "move")
@@ -34,6 +34,8 @@ def queue(world, rules, nid, order):
         raise ValueError("your nation has been eliminated")
     if order.get("type") not in ORDER_TYPES:
         raise ValueError("unknown order type")
+    if rules.get("peace") and order["type"] in ("train", "move"):
+        raise ValueError("there are no armies here: everyone lives in one country at peace")
     if order["type"] == "build" and order.get("building") not in rules["buildings"]:
         raise ValueError("unknown building")
     if order["type"] == "upgrade" and not isinstance(order.get("tile"), str):
@@ -181,7 +183,8 @@ def build_cost(world, rules, nid, building, queued=0):
     """Each building you already own of the same kind makes the next one dearer. `queued` counts ones already ordered tonight."""
     rise = 0 if building in rules.get("build", {}).get("flat", []) else rules.get("build", {}).get("rise_percent", 0)   # rails don't get dearer
     have = sum(1 for t in world["tiles"].values() if t["owner"] == nid and t["building"] == building) + queued
-    return {r: -(-v * (100 + rise * have) // 100) if v else 0 for r, v in rules["buildings"][building]["cost"].items()}
+    cost = {r: -(-v * (100 + rise * have) // 100) if v else 0 for r, v in rules["buildings"][building]["cost"].items()}
+    return economy.priced(world, rules, cost)
 
 
 def upgrade_of(rules, tile):
@@ -211,7 +214,7 @@ def claim_cost(world, rules, nid):
     if scarcity:   # the fuller the map, the dearer the land; at a full map prices are (100 + scarcity)% of normal
         pct = world.get("claimed_pct", W.claimed_pct(world))
         out = {r: max(1, v * (10000 + scarcity * pct) // 10000) if v else 0 for r, v in out.items()}
-    return out
+    return economy.priced(world, rules, out, claim=True)
 
 
 def foreign_army_on(world, k, nid):
@@ -236,6 +239,8 @@ def do_claim(world, rules, n, o):
     t = world["tiles"].get(k)
     if k in world.get("contested", {}):
         return W.ev(world, nid, "Claim of %s skipped: it is contested, and the players involved are deciding who gets it" % k)
+    if economy.on(rules) and rules["economy"]["land"]["claims"] == "closed":
+        return W.ev(world, nid, "Claim of %s failed: claims are closed in this economy" % k)
     if n["claims_this_tick"] >= rules["claim"]["per_tick"]:
         return W.ev(world, nid, "Claim of %s skipped: only %d claim(s) per tick" % (k, rules["claim"]["per_tick"]))
     if t is None or t["terrain"] == "water":
@@ -250,6 +255,7 @@ def do_claim(world, rules, n, o):
     if not can_pay(n["resources"], cost):
         return W.ev(world, nid, "Claim of %s failed: not enough resources (need %s)" % (k, cost))
     pay(n["resources"], cost)
+    economy.land_paid(world, rules, cost)
     t["owner"] = nid
     n["claims_this_tick"] += 1
     W.ev(world, nid, "You claimed %s" % k)
@@ -428,6 +434,8 @@ SOLDIER_RANGE = 3          # soldiers this close to a contested tile count in th
 def find_contests(world, rules):
     """Pull claim orders for the same free tile by two or more nations out of the night. The tile stays free and is
     'contested' until each of them chooses to give it up or fight (see resolve_contests)."""
+    if rules.get("peace"):
+        return                           # no duels at peace: the first claim in the night's order gets the tile
     claims = {}
     for o in world["orders"]:
         if o["type"] == "claim" and world["nations"][o["nation"]]["alive"]:
@@ -706,6 +714,8 @@ def candidates(world, rules, k):
     res = list(rules["terrain"][t["terrain"]]["produces"])
     if t["oil"]:
         res.append("oil")
+    if t["building"] in economy.wage_buildings(rules) and economy.currency_of(rules):
+        res.append(economy.currency_of(rules))       # a job: wages earned in coins
     return res
 
 
@@ -720,7 +730,8 @@ def tile_plan(world, rules, n):
     resources with no count of their own (a resource set to 0 is off)."""
     nid = n["id"]
     room = {k: tile_cap(world, rules, k) for k in W.owned(world, nid)
-            if world["tiles"][k]["building"] is None or refined_good(rules, world["tiles"][k]["building"])}
+            if world["tiles"][k]["building"] is None or refined_good(rules, world["tiles"][k]["building"])
+            or world["tiles"][k]["building"] in economy.wage_buildings(rules)}      # wage jobs: capital, market
     plan = {}
 
     def put(k, r, cnt):
@@ -796,6 +807,8 @@ def produce(world, rules, n):
     """Raw resources first, then workshops turn what is in the store into refined goods (never more than the inputs allow,
     and, where the ruleset has fuel, never more than the fuel burned allows)."""
     plan = work_plan(world, rules, n)
+    n["output"] = {r: amount for r, (_, amount) in plan.items()}          # what the night's work made (the economy splits and taxes it)
+    n["idle"] = max(0, n["workers"] - sum(cnt for cnt, _ in plan.values()))
     res, refine = n["resources"], rules.get("refine", {})
     for r, (_, amount) in plan.items():
         if r not in refine:
@@ -809,6 +822,7 @@ def produce(world, rules, n):
             for i, v in inputs.items():
                 res[i] -= v * made
             res[r] = res.get(r, 0) + made
+            n["output"][r] = made
             if refine[r].get("output"):
                 n["made"] += made
 
@@ -910,6 +924,7 @@ def run_tick(world, rules):
         if n["alive"]:
             produce(world, rules, n)
             eat_and_grow(world, rules, n)
+    economy.run(world, rules)
     trade.deliver(world)
     trade.expire(world, rules)
     autopilot(world, rules)

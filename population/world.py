@@ -85,7 +85,7 @@ def refresh_scarcity(world):
 
 def is_free_land(world, k):
     t = world["tiles"].get(k)
-    return t is not None and t["terrain"] != "water" and t["owner"] is None
+    return t is not None and t["terrain"] != "water" and t["owner"] is None and not t.get("public")
 
 
 def add_army(world, nid, tile, n, dest=None, steel=False, unit=None):
@@ -264,12 +264,26 @@ def new_world(rules, names, radius, seed):
         "trades": [], "shipments": [], "caravans": [], "events": {}, "winner": None,
         "next_army_id": 1, "next_trade_id": 1, "next_caravan_id": 1,
     }
+    if "economy" in rules:                                         # see economy.py
+        world.update({"treasury": {rules["economy"]["money"]["currency"]: rules["economy"]["treasury"]["start"]},
+                      "price_level": 100, "loans": {}, "econ_last": {"taxes": {}, "benefits": 0, "interest": 0}})
     make_tiles(rules, rng, within("0,0", radius), world["tiles"])
     for name in names:
         place_nation(world, rules, name, rng, list(world["tiles"]), dict(rules["start"]["resources"]))
+    mark_public_land(world, rules, rng)
     discover_oil(world)
     refresh_scarcity(world)
     return world
+
+
+def mark_public_land(world, rules, rng, only=None):
+    """Democracy: a share of the free land stays public (nobody can claim it). Chosen after the starts are placed,
+    and again for the new land when the map grows (`only` is the new tiles)."""
+    pct = rules.get("public_land_percent", 0)
+    free = sorted(k for k, t in world["tiles"].items() if t["terrain"] != "water" and t["owner"] is None
+                  and (only is None or k in only))
+    for k in rng.sample(free, len(free) * pct // 100) if pct else []:
+        world["tiles"][k]["public"] = True
 
 
 def good_start(world, start, k, strict=True, min_land=None):
@@ -309,7 +323,8 @@ def found_nation(world, rules, name, k, resources, protected_until=0):
             fields.append(n)
     for n in ring_tiles:
         world["tiles"][n]["owner"] = nid
-    add_army(world, nid, k, rules["start"]["soldiers"])
+    if rules["start"]["soldiers"]:
+        add_army(world, nid, k, rules["start"]["soldiers"])
     return nid
 
 
@@ -333,10 +348,12 @@ def place_nation(world, rules, name, rng, candidates, resources, protected_until
 
 def expand_map(world, rules, rings=1):
     """Add outer rings of new land. Existing tiles never change."""
+    before = set(world["tiles"])
     for _ in range(rings):
         world["radius"] += 1
         rng = random.Random(world["seed"] * 7919 + world["radius"])
         make_tiles(rules, rng, ring(world["radius"]), world["tiles"])
+    mark_public_land(world, rules, random.Random(world["seed"] * 104729 + world["radius"]), only=set(world["tiles"]) - before)
     refresh_scarcity(world)
 
 

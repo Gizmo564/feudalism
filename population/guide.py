@@ -29,6 +29,23 @@ def cost(c):
 def basics(rules):
     worker, soldier, nation = words(rules)
     s = rules["start"]
+    if rules.get("peace"):
+        return "\n".join([
+            "**How it works**",
+            "Everyone lives in one country, %s, at peace. There are no armies, no fighting and no winner." % rules.get("country", {}).get("name", "the country"),
+            "The game runs once a night. During the day you give orders; at night they all happen together.",
+            "Each night: orders run (claims, builds), then your %ss work, eat, and your people grow." % worker,
+            "",
+            "You start with a home tile, %d %ss and a few fields." % (s["workers"], worker),
+            "",
+            "**Your first night**",
+            "1. Open /zoom, pick a tile with an outline, press Claim. Land is bought with coins; public land is not for sale.",
+            "2. Open /info, then the Economy tab, and put some %ss on coins (wages) so you can afford more land." % worker,
+            "3. When your %ss near your housing limit, build a home." % worker,
+            "4. Check /report in the morning, and /dms on to get it sent to you.",
+            "",
+            "/info tells you what needs attention. Stuck? Everything is in /help.",
+        ])
     return "\n".join([
         "**How it works**",
         "The game runs once a night. During the day you give orders; at night they all happen together.",
@@ -54,6 +71,9 @@ def resources(rules):
         if spec["produces"]:
             lines.append("%s: %s" % (terrain, ", ".join(spec["produces"])))
     lines.append("Oil comes only from oil deposits (1 in about %d land tiles)." % rules["oil_deposit_one_in"])
+    if rules.get("wages"):
+        lines.append("Coins are earned as wages: %ss on your %s earn %d coin each a night. Trade them for goods with /trade." % (
+            worker, " or ".join(rules["wages"]["buildings"]), rules["yield_per_worker"]["coin"]))
     lines += ["", "Up to %d %ss work one tile. Each makes: %s." % (
         rules["workers_per_tile"], worker, ", ".join("%d %s" % (v, k) for k, v in rules["yield_per_worker"].items()
                                                       if k not in rules.get("refine", {}))),
@@ -83,8 +103,11 @@ def resources(rules):
     if rise:
         lines.append("Each building of a kind you already own makes the next one %d%% dearer. Upgrade with /upgrade or from the tile card." % rise)
     cap = rules["capital"]
-    lines.append("Your capital houses %d %ss and %d %ss and gets +%d%% defence." % (
-        cap["houses_workers"], worker, cap["houses_soldiers"], soldier, cap["defense_percent"]))
+    if rules.get("peace"):
+        lines.append("Your home tile houses %d %ss." % (cap["houses_workers"], worker))
+    else:
+        lines.append("Your capital houses %d %ss and %d %ss and gets +%d%% defence." % (
+            cap["houses_workers"], worker, cap["houses_soldiers"], soldier, cap["defense_percent"]))
     lines += ["", "**Priorities** (0 to 5) say how your %ss are shared between resources. Only the proportions matter." % worker]
     fuel = rules.get("fuel")
     if fuel:
@@ -139,6 +162,8 @@ def modes(rules):
 
 
 def war(rules):
+    if rules.get("peace"):
+        return "**No war here**\nThis mode has no armies and no fighting. Nobody can take your land; you only gain land by claiming free tiles. If two people claim the same free tile in one night, the first order processed gets it."
     worker, soldier, _ = words(rules)
     steps = rules["movement"].get("army_steps_on_own_land", 1)
     c = rules["combat"]
@@ -182,6 +207,8 @@ def war(rules):
 
 
 def winning(rules):
+    if rules.get("peace"):
+        return "**There is no winner**\nThis is an economy game about living together in one country. Nobody wins and the game keeps running until the admins end it."
     v = rules["victory"]
     lines = ["**How to win**"]
     parts = []
@@ -206,18 +233,19 @@ def winning(rules):
 
 
 def commands(rules):
+    peace = bool(rules.get("peace"))
     return "\n".join([
         "**Commands**",
-        "/zoom - your map: pan, zoom, pick a tile, claim, build, send armies",
+        "/zoom - your map: pan, zoom, pick a tile, claim, build" + ("" if peace else ", send armies"),
         "/map - the whole map",
         "/info - your nation in detail: switch mode, set priorities or exact counts, train soldiers",
         "/report - what happened to you last night",
         "/status - a quick summary",
         "/standings - who is ahead",
-        "/claim, /build, /upgrade, /train, /move, /priorities - the typed versions of orders",
-        "/contest - give up or fight for a tile you and someone else claimed the same night",
+        ("/claim, /build, /upgrade, /priorities - the typed versions of orders" if peace else "/claim, /build, /upgrade, /train, /move, /priorities - the typed versions of orders"),
+        *([] if peace else ["/contest - give up or fight for a tile you and someone else claimed the same night"]),
         "/play - the clickable map (Activity)",
-        "/mode basic|advanced - advanced adds /assign (exact workers per resource) and /move with a count (send part of an army)",
+        "/mode basic|advanced - advanced adds /assign (exact workers per resource)" + ("" if peace else " and /move with a count (send part of an army)"),
         *(["/autorefine on|off - workshops work whenever their inputs are in store"] if rules.get("refine") else []),
         *(["/board, /disembark - armies ride trains (not across a border)"]
           if any(c.get("rail_only") for c in rules.get("units", {}).values()) else []),
@@ -225,12 +253,53 @@ def commands(rules):
         "/orders - see what you have queued for tonight",
         "/cancel - cancel one queued order by its number, or all of them",
         "/trade, /offers, /accept, /decline - deals with other players (open offers appear on the trade board)",
+        *(["/country, /richest, /loan, /repay - the country's numbers, the wealth leaderboard, borrowing"] if "economy" in rules else []),
         "/pact propose|accept|decline|break|list - recorded promises",
         "/tutorial - practise in a private test game",
     ])
 
 
-PAGES = {"basics": basics, "resources": resources, "goods": goods, "modes": modes, "war": war, "winning": winning, "commands": commands}
+def economy_page(rules):
+    "The economy as this mode's settings describe it, in words."
+    from . import economy as eco
+    e, cur = rules["economy"], eco.currency(rules)
+    lines = ["**The economy**"]
+    m = e["money"]
+    lines.append("Money: %s%s%s." % (
+        "%ss" % cur if cur else "none - trade goods for goods",
+        ", prices rise %d%% a night" % m["inflation_percent"] if m["inflation_percent"] else "",
+        ", savings lose %d%% a night" % m["coin_decay_percent"] if m["coin_decay_percent"] else ""))
+    if cur and m["max_price_per_unit"]:
+        lines.append("Price control: at most %d %ss per unit of goods in a trade." % (m["max_price_per_unit"], cur))
+    lines.append({"price": "Land is bought with the claim price%s." % (", which goes into the national treasury" if e["land"]["proceeds"] == "treasury" else ""), "free": "Land is free to claim.",
+                  "closed": "Land cannot be claimed by players."}[e["land"]["claims"]])
+    own = e["ownership"]["default"]
+    if own["owner"] < 100:
+        lines.append("What you make: %d%% is yours, %d%% goes to the national treasury, %d%% is shared by every citizen." % (
+            own["owner"], own["treasury"], own["commons"]))
+    for name in eco.TAXES:
+        t = e["taxes"][name]
+        if t["brackets"] or t["rate_percent"]:
+            how = "brackets " + ", ".join("%d%% from %d" % (r, a) for a, r in t["brackets"]) if t["brackets"] else "%d%%" % t["rate_percent"]
+            lines.append("%s tax: %s, paid in %s." % (name.capitalize(), how, eco.tax_res(rules, name) or "goods"))
+    lab = e["labor"]
+    if lab["basic_income"]:
+        lines.append("Basic income: %d %s each night for every citizen, from the treasury." % (lab["basic_income"], lab["paid_in"] or cur))
+    if lab["unemployment_benefit"]:
+        lines.append("Unemployment benefit: %d %s a night for each worker with no work." % (lab["unemployment_benefit"], lab["paid_in"] or cur))
+    b = e["banks"]
+    if b["enabled"] and cur:
+        lines.append("Loans (/loan, /repay): up to %d %ss, %d%% interest a night, %d%% paid back automatically." % (
+            b["max_loan"], cur, b["interest_percent"], b["repay_percent"]))
+    lines += ["", "/country shows the country's numbers and /richest the wealth leaderboard."]
+    return "\n".join(lines)
+
+
+def help_tabs(rules):
+    return HELP_TABS + (("economy",) if "economy" in rules else ())
+
+
+PAGES = {"economy": economy_page, "basics": basics, "resources": resources, "goods": goods, "modes": modes, "war": war, "winning": winning, "commands": commands}
 
 
 def help_page(rules, tab):

@@ -482,7 +482,7 @@ def test_rules_are_grouped_into_tabs(game):
     from population import rulepanel
     names = [t for t, _ in rulepanel.TABS]
     rows = game.rule_rows()
-    assert {r["tab"] for r in rows} == set(names)                       # every tab has rules, none is stray
+    assert {r["tab"] for r in rows} == set(names) - {"economy"}         # every tab has rules (the Economy tab only where there is an economy)
     assert sorted(rulepanel.keys(game.rules)) == sorted(k for t in names for k in rulepanel.keys(game.rules, t))
     assert "start_wood" in rulepanel.keys(game.rules, "start") and "caravans" in rulepanel.keys(game.rules, "trade")
 

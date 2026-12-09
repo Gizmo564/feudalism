@@ -116,6 +116,20 @@
     #intro h3 { margin: 12px 0 4px; font-size: 14px; }
     #intro p { margin: 6px 0; }
     #intro button { margin-top: 12px; width: 100%; padding: 10px; font-size: 15px; cursor: pointer; }
+    #wizard { display: none; position: absolute; inset: 0; overflow-y: auto; padding: 28px 16px; box-sizing: border-box; max-width: 560px; margin: 0 auto; }
+    #wizard h1 { margin: 0 0 4px; font-size: 26px; }
+    #wizard .sub { color: var(--muted); font-size: 14px; margin: 0 0 14px; }
+    #wizard .steps { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+    #wizard .dot { font-size: 12px; padding: 4px 10px; border-radius: 999px; background: var(--chip); color: var(--muted); }
+    #wizard .dot.on { background: var(--accent, #5865f2); color: #fff; }
+    #wizard .wfield { display: flex; flex-direction: column; gap: 4px; font-size: 14px; }
+    #wizard .wfield input[type=checkbox] { width: 22px; height: 22px; }
+    #wizard .preset { display: flex; flex-direction: column; gap: 2px; text-align: left; margin-top: 10px; padding: 12px; border-radius: 10px; border: 2px solid var(--line);
+                      background: var(--panel); color: inherit; cursor: pointer; width: 100%; font-size: 14px; }
+    #wizard .preset.on { border-color: var(--accent, #5865f2); }
+    #wizard .preset span { color: var(--muted); font-size: 12px; }
+    #wizard .bad { background: #5a2b2b; color: #f6c1bb; border-radius: 8px; padding: 8px 10px; font-size: 13px; margin: 8px 0; }
+    #wizard .nav { margin-top: 16px; }
     #over { display: none; position: absolute; inset: 0; overflow-y: auto; padding: 32px 16px; box-sizing: border-box; text-align: center; }
     #over img { height: 200px; max-width: 80%; object-fit: contain; }
     #over h1 { margin: 12px 0 4px; font-size: 32px; font-weight: 700; }
@@ -169,6 +183,7 @@
 <body>
   <p id="status">Connecting to Discord...</p>
   <div id="over"></div>
+  <div id="wizard"></div>
   <div id="intro"></div>
   <div id="app">
     <div id="top"><div id="who"></div><div id="pills"></div></div>
@@ -192,6 +207,6 @@
       <aside id="panel"><div class="grip"></div><div id="tabs"></div><div id="npanel" style="display:none"></div><div id="card"><p class="hint">Click a tile to see what is there.</p></div></aside>
     </div>
   </div>
-  <script src="/static/app.js?v=31"></script>
+  <script src="/static/app.js?v=34"></script>
 </body>
 </html>

@@ -476,12 +476,12 @@ class InfoView(discord.ui.View):
 
 
 class HelpView(discord.ui.View):
-    """Seven short help pages, one button each."""
+    """Short help pages, one button each (an extra Economy page in modes with an economy)."""
 
     def __init__(self, uid, g):
         super().__init__(timeout=900)
         self.uid, self.g = uid, g
-        for tab in guide.HELP_TABS:
+        for tab in guide.help_tabs(g.rules):
             b = discord.ui.Button(label=tab.capitalize(), style=discord.ButtonStyle.secondary)
             b.callback = self.show(tab)
             self.add_item(b)
@@ -1075,6 +1075,12 @@ async def activity_offer(server_id, tid):
     return await post_offer(tid)
 
 
+async def activity_started(server_id, text):
+    """The founder pressed Start in the Activity."""
+    current_server.set(int(server_id))
+    await announce_started(text)
+
+
 async def activity_resolved(server_id, tid):
     """An offer accepted or declined in the Activity: update its board card."""
     current_server.set(int(server_id))
@@ -1119,6 +1125,26 @@ async def dms(interaction: discord.Interaction, setting: app_commands.Choice[str
 @app_commands.choices(setting=[app_commands.Choice(name="on", value="on"), app_commands.Choice(name="off", value="off")])
 async def autorefine(interaction: discord.Interaction, setting: app_commands.Choice[str]):
     await run(interaction, game_for(interaction.user.id).auto_refine, interaction.user.id, setting.value == "on")
+
+
+@tree.command(description="The country's numbers: output, money, unemployment, taxes, treasury")
+async def country(interaction: discord.Interaction):
+    await run(interaction, game_for(interaction.user.id).country, public=True)
+
+
+@tree.command(description="The wealth leaderboard")
+async def richest(interaction: discord.Interaction):
+    await run(interaction, game_for(interaction.user.id).richest, public=True)
+
+
+@tree.command(description="Borrow money from the bank (where the economy has loans)")
+async def loan(interaction: discord.Interaction, amount: app_commands.Range[int, 1, 100000]):
+    await run(interaction, game_for(interaction.user.id).borrow, interaction.user.id, amount)
+
+
+@tree.command(description="Pay back part of what you owe")
+async def repay(interaction: discord.Interaction, amount: app_commands.Range[int, 1, 100000]):
+    await run(interaction, game_for(interaction.user.id).repay, interaction.user.id, amount)
 
 
 @tree.command(description="Put an army (soldiers, tanks, guns) on a train on the same tile")
@@ -1285,9 +1311,21 @@ async def admin_clear(interaction: discord.Interaction):
 
 @admin.command(name="start", description="Start the game with everyone who joined. Reports post in this channel.")
 @app_commands.describe(radius="Map size. Leave blank to size it for the players (16 players: radius 11)",
-                       expected_players="How many players you expect, if more than have joined so far (sizes the map)")
+                       expected_players="How many players you expect, if more than have joined so far (sizes the map)",
+                       setup_by="Economy modes: who sets up the country first, in the Activity (you, if left blank)")
 async def admin_start(interaction: discord.Interaction, radius: app_commands.Range[int, 3, 20] = None,
-                      expected_players: app_commands.Range[int, 2, 60] = None):
+                      expected_players: app_commands.Range[int, 2, 60] = None, setup_by: discord.Member = None):
+    if is_admin(interaction) and game.has_setup():          # a country with an economy: its founder sets it up first
+        founder = setup_by or interaction.user
+        try:
+            text = game.start_setup(founder.id, interaction.channel_id, radius, expected_players)
+        except GameError as e:
+            return await say(interaction, "Can't do that: %s" % e)
+        await publish(interaction, "%s is the founder. %s" % (founder.mention, text))
+        await dm(founder.id, "You are founding the country in **%s**. Open the Activity with /play to choose the economy, "
+                             "taxes and map. The game starts when you press Start, or on its own in %d hours with what is chosen so far." % (
+                                 interaction.guild.name, game.SETUP_HOURS))
+        return
     if is_admin(interaction):
         store.set("report_channel", interaction.channel_id)
         store.set("last_tick", time.time())
@@ -1298,6 +1336,34 @@ async def admin_start(interaction: discord.Interaction, radius: app_commands.Ran
         for uid, text in game.start_messages().items():
             if game.wants_dm(uid):
                 await dm(uid, text)
+
+
+async def announce_started(text):
+    """The game has just begun after the founder's setup (or its time-out): tell the channel and the players who want DMs."""
+    channel = client.get_channel(store.get("report_channel") or 0)
+    if channel:
+        try:
+            await channel.send(text)
+        except discord.HTTPException:
+            pass
+    for uid, msg in game.start_messages().items():
+        if game.wants_dm(uid):
+            await dm(uid, msg)
+
+
+@admin.command(name="skipsetup", description="Start the game now with the founder's choices so far (or the preset's defaults)")
+async def admin_skipsetup(interaction: discord.Interaction):
+    if not is_admin(interaction):
+        return await say(interaction, deny(interaction))
+    await interaction.response.defer()
+    try:
+        text = game.finish_setup()
+    except GameError as e:
+        return await say(interaction, "Can't do that: %s" % e)
+    await say(interaction, text, public=True)
+    for uid, msg in game.start_messages().items():
+        if game.wants_dm(uid):
+            await dm(uid, msg)
 
 
 @admin.command(name="announcements", description="Choose the channel for announcements and nightly reports")
@@ -1512,6 +1578,8 @@ class RulesView(discord.ui.View):
         self.clear_items()
         every = self.g.rule_rows()
         for name, title in rulepanel.TABS:
+            if not any(r["tab"] == name for r in every):        # e.g. no Economy tab in a mode without an economy
+                continue
             waiting = sum(1 for r in every if r["tab"] == name and r["next"] is not None)
             b = discord.ui.Button(label=title + (" (%d)" % waiting if waiting else ""), row=0,
                                   style=discord.ButtonStyle.primary if name == self.tab else discord.ButtonStyle.secondary)
@@ -1687,7 +1755,17 @@ async def admin_rollback(interaction: discord.Interaction, tick: int):
     await admin_run(interaction, game.rollback, tick)
 
 
-@admin.command(name="end", description="End the game; the land leader wins")
+@admin.command(name="treasury", description="Show what the national treasury holds")
+async def admin_treasury(interaction: discord.Interaction):
+    await admin_run(interaction, lambda: "Treasury: " + (", ".join("%d %s" % (v, r) for r, v in game.world.get("treasury", {}).items() if v) or "empty"))
+
+
+@admin.command(name="pay", description="Pay a citizen out of the national treasury")
+async def admin_pay(interaction: discord.Interaction, user: discord.Member, resource: str, amount: int):
+    await admin_run(interaction, game.treasury_pay, user.id, resource.lower(), amount, public=True)
+
+
+@admin.command(name="end", description="End the game; the land leader wins (no winner in a one-country economy)")
 async def admin_end(interaction: discord.Interaction):
     await admin_run(interaction, game.end, public=True)
 
@@ -1775,6 +1853,12 @@ async def tell_phone(title, message, priority="default"):
 async def ticker():
     for server_id, g in games.all():            # one server's trouble never stops another's night
         current_server.set(server_id)
+        if g.setup_overdue():                   # the founder never finished: start with what is chosen
+            try:
+                await announce_started("The founder didn't finish in time, so the game starts with the choices so far. " + g.finish_setup())
+            except Exception:
+                logging.getLogger("feudalism").exception("could not start the game after the setup time-out in server %s", server_id)
+            continue
         if g.phase != "running" or g.store.get("paused", False) or not tick_is_due():
             continue
         try:
@@ -1838,7 +1922,7 @@ async def on_ready():
             from activity import server as activity_server
             client.activity_runner = await activity_server.start(int(ACTIVITY_PORT), str(client.application_id),
                                                                  ACTIVITY_SECRET, games.get,
-                                                                 {"offer": activity_offer, "resolved": activity_resolved, "dm": dm})
+                                                                 {"offer": activity_offer, "resolved": activity_resolved, "dm": dm, "started": activity_started})
             print("Activity server listening on port %s" % ACTIVITY_PORT)
     print("Logged in as %s" % client.user)
     if not getattr(client, "start_told", False):

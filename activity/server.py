@@ -6,7 +6,7 @@ import time
 import aiohttp
 from aiohttp import web
 
-from population import advice, guide, infopage, mapnav, pacts, render, tick, views, world as W
+from population import advice, economy, guide, infopage, mapnav, pacts, render, tick, views, world as W
 from population.game import GameError
 
 STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
@@ -33,6 +33,15 @@ def over_data(game, nid):
                    for n in w["nations"]), key=lambda r: (-r["land"], -r["population"]))
     return {"winner": w["nations"][win["nation"]]["name"] if win else None, "reason": win["reason"] if win else "",
             "you_won": bool(win) and win["nation"] == nid, "rows": rows}
+
+
+def economy_data(game, nid):
+    "What the Country box shows (None in a mode with no economy)."
+    if not economy.on(game.rules):
+        return None
+    bank = game.rules["economy"]["banks"]
+    return {"country": game.country(), "richest": game.richest().split("\n")[:5], "money": game.money_word(),
+            "loans": bool(bank["enabled"] and economy.currency(game.rules)), "owe": economy.debt(game.world, nid)}
 
 
 def nation_data(game, uid, nid):
@@ -71,6 +80,8 @@ def nation_data(game, uid, nid):
         "advice": advice.advice(w, r, nid),
         "train_cost": game.fmt(r["soldier"]["train_cost"]),
         "steel": {"problem": tick.steel_problem(w, r, nid), "cost": game.fmt(tick.train_cost(r, True)) if tick.steel_cfg(r) else ""},
+        "peace": bool(r.get("peace")),
+        "economy": economy_data(game, nid),
         "trains": any(c.get("rail_only") for c in r.get("units", {}).values()),
         "units": [{"unit": u, "problem": tick.unit_problem(w, r, nid, u), "cost": game.fmt(tick.train_cost(r, False, u))} for u in r.get("units", {})],
         "contests": game.contests(nid),
@@ -135,7 +146,10 @@ def make_app(client_id, client_secret, find_game, call=discord_request, hooks=No
         nid = game.players.get(str(user["id"])) if game else None
         live = bool(game) and game.phase in ("running", "over") and nid is not None
         nation = game.world["nations"][nid]["name"] if live else None
+        founding = bool(game) and game.phase == "setup" and bool(game.setup)
         return web.json_response({"id": user["id"], "name": user.get("global_name") or user["username"], "nation": nation,
+                                  "setup": game.wizard_state(user["id"]) if founding and game.setup["by"] == str(user["id"]) else None,
+                                  "setting_up": founding,
                                   "fallen": live and not game.world["nations"][nid]["alive"],
                                   "over": over_data(game, nid) if live else None, "mode": game.rules["name"].lower() if live else None,
                                   "win": guide.winning(game.rules).split("\n\n")[0].replace("**", "").split("\n", 1)[1] if live else None})
@@ -205,6 +219,34 @@ def make_app(client_id, client_secret, find_game, call=discord_request, hooks=No
             return web.json_response({"error": "not in a running game"}, status=404)
         return web.json_response(nation_data(game, int(user["id"]), nid))
 
+    async def setup(request):
+        """The founder's wizard: pick a preset, change a setting, or press Start."""
+        user = await asker(request)
+        if user is None:
+            return web.json_response({"error": "not logged in"}, status=401)
+        game = here(request)
+        if game is None or game.phase != "setup":
+            return web.json_response({"ok": False, "message": "Nobody is setting up a country right now."}, status=404)
+        try:
+            body = await request.json()
+            uid, kind = user["id"], body.get("action")
+            started = None
+            if kind == "preset":
+                game.wizard_preset(uid, str(body.get("preset", "")))
+            elif kind == "set":
+                game.wizard_set(uid, str(body.get("key", "")), body.get("value"))
+            elif kind == "finish":
+                started = game.finish_setup(uid)
+                await safely(hooks.get("started"), request.headers.get("X-Guild-Id", ""), started)
+            else:
+                return web.json_response({"ok": False, "message": "Unknown action."}, status=400)
+        except (GameError, ValueError, TypeError) as e:
+            return web.json_response({"ok": False, "message": str(e)}, status=400)
+        game.store.set("last_activity", time.time())
+        if started:
+            return web.json_response({"ok": True, "started": True, "message": started})
+        return web.json_response({"ok": True, "setup": game.wizard_state(uid)})
+
     async def order(request):
         """Place or clear an order. The game's own checks decide whether it is allowed, exactly as in Discord."""
         user = await asker(request)
@@ -260,6 +302,10 @@ def make_app(client_id, client_secret, find_game, call=discord_request, hooks=No
                 message = game.set_assign(uid, str(body.get("resource", "")), None if count is None else int(count))
             elif kind == "contest":
                 message = game.contest(uid, str(body.get("tile", "")), str(body.get("choice", "")))
+            elif kind == "loan":
+                message = game.borrow(uid, int(body.get("n")))
+            elif kind == "repay":
+                message = game.repay(uid, int(body.get("n")))
             elif kind == "dm":
                 message = game.set_dm(uid, bool(body.get("on")))
             else:
@@ -291,6 +337,7 @@ def make_app(client_id, client_secret, find_game, call=discord_request, hooks=No
         app.router.add_get(prefix + "/api/tile", tile_data)
         app.router.add_get(prefix + "/api/nation", nation)
         app.router.add_post(prefix + "/api/order", order)
+        app.router.add_post(prefix + "/api/setup", setup)
         app.router.add_static(prefix + "/static", STATIC)
     app.router.add_get("/", index)
     return app

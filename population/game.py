@@ -3,8 +3,9 @@ Errors that a player should see are raised as GameError."""
 import json
 import os
 import random
+import time
 
-from . import advice, guide, infopage, pacts, rulepanel, world as W, tick, trade, victory, views, ruleset
+from . import advice, economy, guide, wizard, infopage, pacts, rulepanel, world as W, tick, trade, victory, views, ruleset
 from .hexes import neighbors
 
 RULES_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "rules")
@@ -39,9 +40,11 @@ class Game:
         self.signups_closed = store.get("signups_closed", False)
         self.pending_rules = store.get("pending_rules", {})   # {rule key: new value}, applied at the next tick
         self.dm_optin = store.get("dm_optin", [])             # discord user ids that chose to get DMs (off for everyone by default)
+        self.mode_file = store.get("mode_file")               # the rules file /admin open chose
+        self.setup = store.get("setup")                       # the founder's wizard: {"by", "preset", "set", "channel", "expected", "deadline"}
 
     def save(self):
-        for k in ("phase", "signups", "players", "world", "rules", "pending_rules", "signups_closed", "dm_optin"):
+        for k in ("phase", "signups", "players", "world", "rules", "pending_rules", "signups_closed", "dm_optin", "mode_file", "setup"):
             self.store.set(k, getattr(self, k))
 
     # ---------- setup (admin) ----------
@@ -54,6 +57,7 @@ class Game:
             raise GameError("A game is already running")
         self.rules = ruleset.load(path)
         self.pending_rules, self.signups_closed = {}, False
+        self.mode_file, self.setup = mode, None
         self.phase, self.signups, self.players, self.world = "signup", [], {}, None
         self.save()
         return "Sign-ups are open for **%s**. Players use /join." % self.rules["name"]
@@ -64,6 +68,8 @@ class Game:
 
     def start(self, radius=None, seed=None, expected_players=None):
         """radius blank: the map is sized for expected_players, or for the people who joined."""
+        if self.phase == "setup":
+            raise GameError("The founder is still setting up the country. Use /admin skipsetup to start now with what is chosen so far.")
         if self.phase != "signup":
             raise GameError("Can't start: this server's game is in the '%s' phase, not sign-ups. Use /admin open first (in this server)." % self.phase)
         if not self.signups:
@@ -77,6 +83,100 @@ class Game:
         self.store.snapshot(0, W.to_json(self.world))
         self.save()
         return "**%s** has begun with %d nations on a radius-%d map." % (self.rules["name"], len(self.signups), radius)
+
+    # ---------- the founder's setup wizard (modes with an economy; see wizard.py) ----------
+
+    SETUP_HOURS = 48
+
+    def has_setup(self):
+        "True if /admin start should hand the country to a founder first."
+        return self.phase == "signup" and economy.on(self.rules) and self.mode_file in [p for p, _ in wizard.presets()]
+
+    def start_setup(self, by, channel=None, radius=None, expected_players=None, now=None):
+        "Close sign-ups and let `by` (a Discord user id) found the country before the world is built."
+        if self.phase != "signup":
+            raise GameError("Can't start: this server's game is in the '%s' phase, not sign-ups. Use /admin open first (in this server)." % self.phase)
+        if not self.signups:
+            raise GameError("Nobody has joined yet")
+        chosen = {"radius": radius} if radius else {}
+        self.setup = {"by": str(by), "preset": self.mode_file, "set": chosen, "channel": channel, "expected": expected_players,
+                      "deadline": (time.time() if now is None else now) + self.SETUP_HOURS * 3600}
+        self.phase, self.signups_closed = "setup", True
+        self.save()
+        return ("%d citizens have joined. Their founder is setting up the country in the Activity (/play); the game starts when they "
+                "finish, or on its own in %d hours." % (len(self.signups), self.SETUP_HOURS))
+
+    def need_setup(self):
+        if self.phase != "setup" or not self.setup:
+            raise GameError("Nobody is setting up a country right now.")
+
+    def founder_check(self, uid):
+        self.need_setup()
+        if str(uid) != self.setup["by"]:
+            raise GameError("Only the founder can change the setup.")
+
+    def draft(self):
+        "The founder's rules and radius so far."
+        try:
+            return wizard.build_rules(self.setup["preset"], self.setup["set"])
+        except ValueError as e:
+            raise GameError(str(e))
+
+    def wizard_state(self, uid):
+        "Everything the Activity's wizard shows for the founder."
+        self.founder_check(uid)
+        rules, radius = self.draft()
+        vals = wizard.values(rules, radius)
+        return {"preset": self.setup["preset"], "deadline": self.setup["deadline"], "players": len(self.signups),
+                "presets": [{"id": p, "name": r["name"], "summary": r.get("summary", "")} for p, r in wizard.presets()],
+                "steps": [{"id": i, "title": t} for i, t in wizard.STEPS],
+                "fields": [{"key": f["key"], "step": f["step"], "label": f["label"], "kind": f["kind"],
+                            "limits": f["limits"], "note": f["note"], "value": vals[f["key"]]} for f in wizard.FIELDS],
+                "brackets": {k: bool(rules["economy"]["taxes"][t]["brackets"]) for k, t in wizard.TAX_KEYS.items()}}
+
+    def wizard_set(self, uid, key, value):
+        "Change one setting; refused (and nothing changes) if the result would not be a valid economy."
+        self.founder_check(uid)
+        try:
+            wizard.clean(key, value)
+            tried = dict(self.setup["set"], **{key: wizard.clean(key, value)})
+            wizard.build_rules(self.setup["preset"], tried)
+        except ValueError as e:
+            raise GameError(str(e))
+        self.setup["set"] = tried
+        self.save()
+
+    def wizard_preset(self, uid, preset):
+        "Start over from another preset (only the country's name and map size are kept)."
+        self.founder_check(uid)
+        if preset not in [p for p, _ in wizard.presets()]:
+            raise GameError("Unknown preset.")
+        keep = {k: v for k, v in self.setup["set"].items() if k in ("country_name", "radius")}
+        self.setup.update({"preset": preset, "set": keep})
+        self.save()
+
+    def finish_setup(self, uid=None):
+        "Build the world from the wizard's choices. uid=None is the system or an admin (time-out or skip)."
+        if uid is not None:
+            self.founder_check(uid)
+        self.need_setup()
+        rules, radius = self.draft()
+        setup, old_rules = self.setup, self.rules
+        self.rules, self.phase, self.signups_closed = rules, "signup", False
+        try:
+            text = self.start(radius, None, setup["expected"])
+        except GameError:
+            self.rules, self.phase, self.signups_closed = old_rules, "setup", True
+            raise
+        self.setup = None
+        if setup.get("channel"):
+            self.store.set("report_channel", setup["channel"])
+        self.store.set("last_tick", time.time())
+        self.save()
+        return text
+
+    def setup_overdue(self, now=None):
+        return self.phase == "setup" and bool(self.setup) and (time.time() if now is None else now) >= self.setup["deadline"]
 
     def add_player(self, uid, name):
         """Admin: add someone after the game started (late join)."""
@@ -179,6 +279,10 @@ class Game:
 
     def end(self):
         self.need_running()
+        if self.rules.get("peace"):                       # one country, nobody to win
+            self.phase = "over"
+            self.save()
+            return "The game is over. Everyone shared one country, so there is no winner."
         rows = victory.end_game(self.world, self.rules)
         self.phase = "over"
         self.save()
@@ -363,7 +467,12 @@ class Game:
         self.queue(nid, {"type": "upgrade", "tile": tile})
         return "Upgrade of the %s on %s to level %d queued. Cost: %s." % (t["building"], tile, W.level_of(t) + 1, self.fmt(up["cost"]))
 
+    def no_war(self):
+        if self.rules.get("peace"):
+            raise GameError("There are no armies in this mode: everyone lives in one country at peace.")
+
     def train(self, uid, n, steel=False, unit=None):
+        self.no_war()
         nid = self.nid(uid)
         w, r = self.world, self.rules
         me = w["nations"][nid]
@@ -492,6 +601,7 @@ class Game:
         return "Set by hand: " + ", ".join("%s %d (working %d)" % (r, c, placed.get(r, (0, 0))[0]) for r, c in fixed.items()) + "."
 
     def move(self, uid, army, dest, count=None):
+        self.no_war()
         nid = self.nid(uid)
         w = self.world
         mine = [a for a in w["armies"] if a["owner"] == nid]
@@ -825,6 +935,68 @@ class Game:
             i + 1, r["name"], " (%s)" % r["rank"] if r.get("rank") else "", r["land"], r["population"],
             "" if r["alive"] else " (fallen)") for i, r in enumerate(rows[:15]))
         return "\n".join([table] + advice.race(self.world, self.rules))
+
+    # ---------- the economy (see economy.py) ----------
+
+    def need_economy(self):
+        self.need_running()
+        if not economy.on(self.rules):
+            raise GameError("This mode has no economy settings.")
+
+    def money_word(self):
+        return economy.currency(self.rules) or "goods"
+
+    def borrow(self, uid, amount):
+        self.need_economy()
+        try:
+            text = economy.borrow(self.world, self.rules, self.nid(uid), amount)
+        except ValueError as e:
+            raise GameError(str(e))
+        self.save()
+        return text
+
+    def repay(self, uid, amount):
+        self.need_economy()
+        try:
+            text = economy.repay(self.world, self.rules, self.nid(uid), amount)
+        except ValueError as e:
+            raise GameError(str(e))
+        self.save()
+        return text
+
+    def country(self):
+        "The country's numbers: output, money, unemployment, taxes, treasury, debt, inequality."
+        self.need_economy()
+        s = economy.stats(self.world, self.rules)
+        say = lambda d: ", ".join("%d %s" % (v, r) for r, v in d.items() if v) or "nothing"
+        cur = self.money_word()
+        return "\n".join([
+            "**%s** - night %d" % (self.rules.get("country", {}).get("name", "The country"), self.world["tick"]),
+            "Citizens: %d. Made last night: %d units. %s held: %d." % (s["citizens"], s["output"], cur.capitalize(), s["money_held"]),
+            "Unemployment: %d%%. Inequality (0 equal, 100 one holds all): %d. Prices: %d%% of the start." % (
+                s["unemployment_percent"], s["inequality"], s["price_level"]),
+            "Treasury: %s. Taxes collected last night: %s. Benefits paid: %d." % (say(s["treasury"]), say(s["tax_last"]), s["benefits_last"]),
+            "Owed in loans: %d." % s["debt"]])
+
+    def richest(self):
+        "The wealth leaderboard: money plus land value, less debt."
+        self.need_economy()
+        rows = economy.stats(self.world, self.rules)["richest"]
+        return "\n".join("%d. %s - %d" % (i + 1, name, w) for i, (w, name) in enumerate(rows[:15]))
+
+    def treasury_pay(self, uid, resource, amount):
+        "Admin: give a citizen something out of the national treasury."
+        self.need_economy()
+        nid = self.nid(uid)
+        have = economy.vault(self.world).get(resource, 0)
+        if resource not in self.rules["resources"] or not isinstance(amount, int) or amount <= 0:
+            raise GameError("Give a real resource and a whole number above 0.")
+        if amount > have:
+            raise GameError("The treasury only holds %d %s." % (have, resource))
+        economy.vault(self.world)[resource] = have - amount
+        self.world["nations"][nid]["resources"][resource] += amount
+        self.save()
+        return "Paid %d %s from the treasury to %s." % (amount, resource, self.world["nations"][nid]["name"])
 
     def public_events(self):
         """The last night's public events (empty while fog of war hides them)."""

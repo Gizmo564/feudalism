@@ -1,0 +1,57 @@
+{
+  "economy": {
+    "land": {
+      "claims": "free"
+    },
+    "ownership": {
+      "default": {
+        "owner": 50,
+        "treasury": 0,
+        "commons": 50
+      }
+    },
+    "labor": {
+      "basic_income": 3,
+      "unemployment_benefit": 3
+    },
+    "taxes": {
+      "income": {
+        "brackets": [
+          [
+            0,
+            10
+          ],
+          [
+            10,
+            30
+          ],
+          [
+            30,
+            50
+          ]
+        ]
+      },
+      "property": {
+        "rate_percent": 10
+      },
+      "sales": {
+        "rate_percent": 0
+      },
+      "wealth": {
+        "brackets": [
+          [
+            60,
+            10
+          ]
+        ]
+      }
+    },
+    "banks": {
+      "interest_percent": 0,
+      "max_loan": 100
+    }
+  },
+  "extends": "democracy",
+  "name": "Democracy (Socialist)",
+  "summary": "Free land, half of everything made shared by all, high progressive taxes and a basic income."
+}

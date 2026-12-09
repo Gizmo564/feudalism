@@ -1,0 +1,31 @@
+{
+  "economy": {
+    "money": {
+      "inflation_percent": 1
+    },
+    "taxes": {
+      "income": {
+        "rate_percent": 2
+      },
+      "property": {
+        "rate_percent": 0
+      },
+      "sales": {
+        "rate_percent": 0
+      }
+    },
+    "labor": {
+      "unemployment_benefit": 0,
+      "basic_income": 0
+    },
+    "banks": {
+      "lender": "bank",
+      "interest_percent": 8,
+      "max_loan": 300,
+      "repay_percent": 5
+    }
+  },
+  "extends": "democracy",
+  "name": "Democracy (Capitalist)",
+  "summary": "Low taxes, no benefits, private ownership; a bank lends new money and prices creep up."
+}

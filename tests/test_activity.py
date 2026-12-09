@@ -67,7 +67,7 @@ def test_login_flow(tmp_path):
         got_me = await me.json()
         assert "nights in a row" in got_me.pop("win")
         assert got_me.pop("mode") in ("population", "feudalism", "industrialism")
-        assert got_me == {"id": "100", "name": "Alder", "nation": "Aldmere", "fallen": False, "over": None}
+        assert got_me == {"id": "100", "name": "Alder", "nation": "Aldmere", "fallen": False, "over": None, "setup": None, "setting_up": False}
         assert (await client.get("/api/me")).status == 401                                       # no token
         assert (await client.get("/api/me", headers={"Authorization": "Bearer nope"})).status == 401
     run(tmp_path, steps)
@@ -383,6 +383,61 @@ def test_updates_data_lists_what_needs_an_answer_and_past_nights(tmp_path):
             assert len(n["updates"]["past"]) == 1 and n["updates"]["past"][0]["tick"] == 1
             m = await (await client.get("/api/map", headers={"Authorization": "Bearer tok"})).json()
             assert m["pending"] >= 1
+        finally:
+            await client.close()
+    asyncio.run(go())
+
+
+def test_the_founders_wizard_over_http(tmp_path):
+    g = Game(Store(str(tmp_path / "w.db")))
+    g.open_signup("democracy")
+    for i, name in enumerate(["Ada", "Ben", "Cy"]):
+        g.join(100 + i, name)
+    g.start_setup(100)                                  # the fake Discord user is 100
+    started = []
+
+    async def hook(server_id, text):
+        started.append(text)
+
+    async def go():
+        client = TestClient(TestServer(server.make_app("12345", "secret", only(g), fake_discord([]), {"started": hook})))
+        await client.start_server()
+        auth = {"Authorization": "Bearer tok", "X-Guild-Id": "1"}
+        try:
+            me = await (await client.get("/api/me", headers=auth)).json()
+            assert me["setting_up"] and me["setup"]["preset"] == "democracy" and me["nation"] is None
+            r = await client.post("/api/setup", json={"action": "set", "key": "income_tax", "value": 33}, headers=auth)
+            assert (await r.json())["ok"] and g.setup["set"] == {"income_tax": 33}
+            r = await client.post("/api/setup", json={"action": "set", "key": "income_tax", "value": 999}, headers=auth)
+            assert r.status == 400 and "0 to" in (await r.json())["message"] or "from 0 to 100" in (await r.json())["message"]
+            r = await client.post("/api/setup", json={"action": "preset", "preset": "democracy-barter"}, headers=auth)
+            assert (await r.json())["setup"]["preset"] == "democracy-barter"
+            r = await client.post("/api/setup", json={"action": "finish"}, headers=auth)
+            data = await r.json()
+            assert data["started"] and g.phase == "running" and started and g.rules["name"] == "Democracy (Barter)"
+            r = await client.post("/api/setup", json={"action": "finish"}, headers=auth)
+            assert r.status == 404                      # the setup is over
+        finally:
+            await client.close()
+    asyncio.run(go())
+
+
+def test_only_the_founder_gets_the_wizard(tmp_path):
+    g = Game(Store(str(tmp_path / "w.db")))
+    g.open_signup("democracy")
+    for i, name in enumerate(["Ada", "Ben"]):
+        g.join(100 + i, name)
+    g.start_setup(101)                                  # somebody else: the fake user 100 is not the founder
+
+    async def go():
+        client = TestClient(TestServer(server.make_app("12345", "secret", only(g), fake_discord([]))))
+        await client.start_server()
+        auth = {"Authorization": "Bearer tok", "X-Guild-Id": "1"}
+        try:
+            me = await (await client.get("/api/me", headers=auth)).json()
+            assert me["setting_up"] and me["setup"] is None
+            r = await client.post("/api/setup", json={"action": "finish"}, headers=auth)
+            assert r.status == 400 and g.phase == "setup"
         finally:
             await client.close()
     asyncio.run(go())

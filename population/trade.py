@@ -2,6 +2,7 @@
 import math
 
 from .hexes import distance
+from . import economy
 from . import world as W
 
 
@@ -79,6 +80,7 @@ def offer(world, rules, frm, to, give, get, by=None):
     if not give.get("resources") and not give.get("tiles") and not get.get("resources") and not get.get("tiles"):
         raise ValueError("an offer needs something in it")
     check_side(world, rules, frm, give)
+    economy.check_offer(rules, give, get)
     o = {"id": world["next_trade_id"], "from": frm, "to": to, "give": give, "get": get,
          "tick": world["tick"], "status": "open"}
     if by:
@@ -133,6 +135,7 @@ def accept(world, rules, tid, by):
         res = {r: n for r, n in side.get("resources", {}).items() if n > 0}
         for r, n in res.items():
             world["nations"][sender]["resources"][r] -= n
+        res = economy.sales_cut(world, rules, res)                  # the trade tax stays with the treasury
         if res and caravans:
             if by != "caravan":
                 res = send_by_train(world, rules, sender, receiver, res)  # a free train takes what fits; the rest walks as a caravan

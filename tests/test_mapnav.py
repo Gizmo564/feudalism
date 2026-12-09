@@ -682,3 +682,46 @@ def test_title_roles_get_the_rank_colours(bot, game):
     Guild.roles = []
     asyncio.run(bot.sync_roles(Guild()))
     assert made["Lord"] == (0x9aa0a6, False)
+
+
+def test_admin_start_in_an_economy_mode_hands_over_to_the_founder(bot, monkeypatch):
+    sent = AsyncMock()
+    monkeypatch.setattr(bot, "dm", sent)
+
+    async def go():
+        current_server.set(999)
+        i = admin_click(1, 999)
+        await bot.admin_open.callback(i, SimpleNamespace(value="democracy"))
+        g = bot.games.get(999)
+        g.join(11, "Ada")
+        g.join(12, "Ben")
+        i = admin_click(1, 999)
+        founder = SimpleNamespace(id=12, mention="<@12>")
+        await bot.admin_start.callback(i, None, None, founder)
+        assert g.phase == "setup" and g.setup["by"] == "12" and g.setup["channel"] == 5
+        assert "<@12> is the founder" in i.response.send_message.await_args.args[0]
+        sent.assert_awaited_once()
+        assert sent.await_args.args[0] == 12 and "/play" in sent.await_args.args[1]
+        # starting again while the founder works says so; an admin can skip the wizard
+        i = admin_click(1, 999)
+        await bot.admin_start.callback(i, None, None, None)
+        assert "still setting up" in i.response.send_message.await_args.args[0]
+        i = admin_click(1, 999)
+        await bot.admin_skipsetup.callback(i)
+        assert g.phase == "running" and "begun" in i.response.send_message.await_args.args[0]
+    asyncio.run(go())
+
+
+def test_the_setup_times_out_in_the_ticker(bot, monkeypatch):
+    posted = AsyncMock()
+    monkeypatch.setattr(bot, "announce_started", posted)
+
+    async def go():
+        current_server.set(998)
+        await bot.admin_open.callback(admin_click(1, 998), SimpleNamespace(value="democracy"))
+        g = bot.games.get(998)
+        g.join(11, "Ada")
+        g.start_setup(11, now=1.0)                                    # long overdue
+        await bot.ticker.coro()
+        assert g.phase == "running" and "didn't finish in time" in posted.await_args.args[0]
+    asyncio.run(go())

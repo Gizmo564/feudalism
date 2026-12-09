@@ -1,5 +1,8 @@
 """Loads and checks a ruleset file. All game numbers live in the ruleset, not in code."""
 import json
+import os
+
+from . import economy
 
 REQUIRED = [
     "name", "version", "resources", "terrain", "terrain_weights", "oil_deposit_one_in",
@@ -12,13 +15,19 @@ REQUIRED = [
 
 
 def load(path):
+    """A rules file. "extends": "other" starts from that file (same folder) and lays this one's settings over it,
+    so a preset only has to list what differs."""
     with open(path) as f:
         rules = json.load(f)
+    if "extends" in rules:
+        base = load(os.path.join(os.path.dirname(path), rules.pop("extends") + ".json"))
+        rules = economy.merge(base, rules)
     check(rules)
     return rules
 
 
 def check(rules):
+    economy.fill(rules)
     for k in REQUIRED:
         if k not in rules:
             raise ValueError("ruleset is missing '%s'" % k)
@@ -52,3 +61,4 @@ def check(rules):
             raise ValueError("default priority for '%s' must be 0 to 5" % r)
     if not rules["combat"]["roll_percent"]:
         raise ValueError("combat.roll_percent cannot be empty")
+    economy.validate(rules)
