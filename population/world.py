@@ -276,10 +276,12 @@ def new_world(rules, names, radius, seed):
     return world
 
 
-def mark_public_land(world, rules, rng):
-    """Democracy: a share of the free land stays public (nobody can claim it). Chosen after the starts are placed."""
+def mark_public_land(world, rules, rng, only=None):
+    """Democracy: a share of the free land stays public (nobody can claim it). Chosen after the starts are placed,
+    and again for the new land when the map grows (`only` is the new tiles)."""
     pct = rules.get("public_land_percent", 0)
-    free = sorted(k for k, t in world["tiles"].items() if t["terrain"] != "water" and t["owner"] is None)
+    free = sorted(k for k, t in world["tiles"].items() if t["terrain"] != "water" and t["owner"] is None
+                  and (only is None or k in only))
     for k in rng.sample(free, len(free) * pct // 100) if pct else []:
         world["tiles"][k]["public"] = True
 
@@ -346,10 +348,12 @@ def place_nation(world, rules, name, rng, candidates, resources, protected_until
 
 def expand_map(world, rules, rings=1):
     """Add outer rings of new land. Existing tiles never change."""
+    before = set(world["tiles"])
     for _ in range(rings):
         world["radius"] += 1
         rng = random.Random(world["seed"] * 7919 + world["radius"])
         make_tiles(rules, rng, ring(world["radius"]), world["tiles"])
+    mark_public_land(world, rules, random.Random(world["seed"] * 104729 + world["radius"]), only=set(world["tiles"]) - before)
     refresh_scarcity(world)
 
 

@@ -372,3 +372,15 @@ def test_claim_prices_can_be_paid_into_the_treasury(tmp_path):
     free2 = next(k for k in w["tiles"] if W.is_free_land(w, k) and any(w["tiles"][x]["owner"] == 0 for x in tick.neighbors(k) if x in w["tiles"]))
     tick.do_claim(w, rules, w["nations"][0], {"tile": free2})
     assert w["treasury"]["coin"] == 0
+
+
+def test_new_land_from_expanding_is_partly_public_too(tmp_path):
+    g = setup(tmp_path)
+    old = set(g.world["tiles"])
+    g.expand(2)
+    new = [t for k, t in g.world["tiles"].items() if k not in old and t["terrain"] != "water"]
+    share = sum(1 for t in new if t.get("public")) / len(new)
+    assert 0.05 <= share <= 0.15                                   # the ruleset says 10%
+    feud = setup(tmp_path / "f" if (tmp_path / "f").mkdir() is None else tmp_path, mode="feudalism")
+    feud.expand(1)
+    assert not any(t.get("public") for t in feud.world["tiles"].values())
